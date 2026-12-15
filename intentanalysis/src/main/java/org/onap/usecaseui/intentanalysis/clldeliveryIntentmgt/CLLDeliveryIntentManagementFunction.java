@@ -36,7 +36,6 @@ import org.springframework.stereotype.Component;
 
 import jakarta.annotation.Resource;
 import java.time.LocalDateTime;
-import java.util.concurrent.FutureTask;
 
 @Slf4j
 @Data
@@ -81,8 +80,7 @@ public class CLLDeliveryIntentManagementFunction extends IntentManagementFunctio
         try {
             log.debug("cllDelivery Intent create begin time:" + LocalDateTime.now());
             CreateCallable deliveryCallable = new CreateCallable(originalIntent, intentGoalBean, handler, applicationContext);
-            FutureTask<String> futureTask = new FutureTask<>(deliveryCallable);
-            executor.submit(futureTask);
+            deliveryCallable.submit(executor);
         } catch (Exception ex) {
             if (intentGoalBean.isRequireSuccessfulDeletion()) {
                 intentGoalBean.getDeletionCompletion().completeExceptionally(ex);

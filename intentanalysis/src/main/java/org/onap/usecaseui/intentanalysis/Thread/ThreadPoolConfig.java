@@ -47,6 +47,16 @@ public class ThreadPoolConfig {
         return executor;
     }
 
+    @Bean("intentDeletionExecutor")
+    public ThreadPoolTaskExecutor intentDeletionExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(32);
+        executor.setThreadNamePrefix("intent-delete-");
+        return executor;
+    }
+
     @Bean("intentReportExecutor")
     public Executor getScheduledThreadPoolExecutor(){
         ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(3);

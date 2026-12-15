@@ -17,6 +17,8 @@ package org.onap.usecaseui.intentanalysis.adapters.policy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 
@@ -113,6 +115,8 @@ public class PolicyServiceTest {
         mockUpPolicyApiCall(CREATE_POLICY_FAILED);
         boolean result = policyService.updateIntentConfigPolicy("testCLLID", "1000", "true");
         Assert.assertFalse(result);
+        verify(policyAPICall, never()).undeployPolicy(anyString(), anyString());
+        verify(policyAPICall, never()).removePolicy(anyString(), anyString());
     }
 
     @Test
@@ -142,6 +146,21 @@ public class PolicyServiceTest {
                         """));
 
         Assert.assertFalse(policyService.updateIntentConfigPolicy("testCLLID", "1000", "true"));
+    }
+
+    @Test
+    public void createsFreshVersionWhenAnOrdinaryUpdateMatchesTheExistingPolicy() throws IOException {
+        mockUpPolicyApiCall(0);
+        when(policyAPICall.getPolicyVersions(anyString(), anyString(), anyString())).thenReturn(
+                TestCall.successfulCall(ResponseBody.create(MediaType.parse("application/json"), """
+                        {"topology_template":{"policies":[{"onap.dcae.slicems.config":{"version":"1.0.0",
+                        "properties":{"cllId":"testCLLID","originalBw":"1000","closedLoopStatus":"true"}}}]}}
+                        """)));
+
+        Assert.assertTrue(policyService.updateIntentConfigPolicy("testCLLID", "1000", "true"));
+
+        verify(policyAPICall).createPolicy(anyString(), anyString(), any());
+        verify(policyAPICall).undeployPolicy("onap.dcae.slicems.config", "1.0.0");
     }
 
     private void mockUpPolicyApiCall(int failedFlag) {
@@ -187,8 +206,13 @@ public class PolicyServiceTest {
         if ((QUERY_POLICY_NOT_EXIST & failedFlag) > 0) {
             when(policyAPICall.getPolicy(anyString(), anyString(), anyString(), anyString())).thenReturn(
                 TestCall.failedCall(404, "Policy not found"));
+            when(policyAPICall.getPolicyVersions(anyString(), anyString(), anyString())).thenReturn(
+                TestCall.failedCall(404, "Policy not found"));
         } else {
-            when(policyAPICall.getPolicy(anyString(), anyString(), anyString(), anyString())).thenAnswer(
+            when(policyAPICall.getPolicy(anyString(), anyString(), anyString(), anyString()))
+                    .thenAnswer(invocation -> TestCall.successfulCall(
+                            ResponseBody.create(MediaType.parse("application/json"), "{}")));
+            when(policyAPICall.getPolicyVersions(anyString(), anyString(), anyString())).thenAnswer(
                 invocation -> TestCall.successfulCall(ResponseBody.create(MediaType.parse("application/json"), """
                         {"topology_template":{"policies":[{"onap.dcae.slicems.config":{"version":"1.0.0"}}]}}
                         """)));

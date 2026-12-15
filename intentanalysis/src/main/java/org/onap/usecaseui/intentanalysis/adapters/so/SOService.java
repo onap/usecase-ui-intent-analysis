@@ -27,5 +27,7 @@ public interface SOService {
 
     int deleteIntentInstance(String instanceId);
 
+    int deleteIntentInstance(String instanceId, long deadlineNanos);
+
     ResultHeader createIntentInstance(Map<String, Object> params);
 }

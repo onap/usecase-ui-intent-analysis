@@ -35,9 +35,22 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.net.SocketTimeoutException;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 public class RestfulServices {
+
+    private static final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, task -> {
+        Thread thread = new Thread(task, "downstream-deadlines");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    static {
+        deadlines.setRemoveOnCancelPolicy(true);
+    }
 
     private static final Logger logger = LoggerFactory.getLogger(RestfulServices.class);
 
@@ -70,6 +83,20 @@ public class RestfulServices {
                 .addConverterFactory(JacksonConverterFactory.create()).build();
 
         return retrofit.create(clazz);
+    }
+
+    public static <T> retrofit2.Response<T> executeBefore(retrofit2.Call<T> call, long deadlineNanos)
+            throws IOException {
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0) {
+            throw new SocketTimeoutException("Downstream call deadline expired");
+        }
+        ScheduledFuture<?> timeout = deadlines.schedule(call::cancel, remaining, TimeUnit.NANOSECONDS);
+        try {
+            return call.execute();
+        } finally {
+            timeout.cancel(false);
+        }
     }
 
     public static String getMSBIAGAddress() {

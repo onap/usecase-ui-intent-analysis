@@ -18,15 +18,20 @@ package org.onap.usecaseui.intentanalysis.Thread;
 import lombok.extern.slf4j.Slf4j;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
 import org.onap.usecaseui.intentanalysis.bean.models.Intent;
+import org.onap.usecaseui.intentanalysis.bean.models.IntentEventRecord;
 import org.onap.usecaseui.intentanalysis.bean.models.IntentGoalBean;
 import org.onap.usecaseui.intentanalysis.eventAndPublish.event.IntentCreateEvent;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
+import org.onap.usecaseui.intentanalysis.intentBaseService.intentEventRecord.IntentEventRecordService;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.ActuationModule;
+import org.onap.usecaseui.intentanalysis.service.IntentDeletionTransaction;
+import org.onap.usecaseui.intentanalysis.service.IntentService;
 import org.springframework.context.ApplicationContext;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 
 @Slf4j
 public class CreateCallable implements Callable<String> {
@@ -42,6 +47,19 @@ public class CreateCallable implements Callable<String> {
         this.intentGoalBean = intentGoalBean;
         this.handler = handler;
         this.applicationContext = applicationContext;
+    }
+
+    public void submit(ThreadPoolTaskExecutor executor) {
+        FutureTask<String> task = new FutureTask<>(this);
+        CompletableFuture<Void> completion = intentGoalBean.getDeletionCompletion();
+        if (completion != null) {
+            completion.whenComplete((ignored, failure) -> {
+                if (completion.isCancelled()) {
+                    task.cancel(true);
+                }
+            });
+        }
+        executor.execute(task);
     }
 
     @Override
@@ -60,28 +78,52 @@ public class CreateCallable implements Callable<String> {
     private String operate(CompletableFuture<Void> completion) {
         ActuationModule actuationModule = handler.getActuationModule();
         IntentGoalType type = intentGoalBean.getIntentGoalType();
-        if (type == IntentGoalType.CREATE) {
-            actuationModule.saveIntentToDb(intentGoalBean.getIntent());
-        } else if (type == IntentGoalType.UPDATE) {
-            actuationModule.updateIntentToDb(intentGoalBean.getIntent());
-        } else if (type == IntentGoalType.DELETE && completion == null) {
-            actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
-        }
-        actuationModule.fulfillIntent(intentGoalBean, handler);
-        actuationModule.updateIntentOperationInfo(originalIntent, intentGoalBean);
-
         if (completion != null) {
-            // The synchronous event listener writes the completion record in this transaction.
-            applicationContext.getBean(TransactionTemplate.class).executeWithoutResult(transaction -> {
-                actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
-                publishSuccess();
-            });
+            deleteAndRecord(actuationModule);
             completion.complete(null);
         } else {
+            if (type == IntentGoalType.CREATE) {
+                actuationModule.saveIntentToDb(intentGoalBean.getIntent());
+            } else if (type == IntentGoalType.UPDATE) {
+                actuationModule.updateIntentToDb(intentGoalBean.getIntent());
+            } else if (type == IntentGoalType.DELETE) {
+                actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
+            }
+            actuationModule.fulfillIntent(intentGoalBean, handler);
+            actuationModule.updateIntentOperationInfo(originalIntent, intentGoalBean);
             publishSuccess();
         }
         log.info("{} Intent operate finished", intentGoalBean.getIntent().getIntentName());
         return intentGoalBean.getIntent().getIntentName() + " Intent operate finished";
+    }
+
+    private void deleteAndRecord(ActuationModule actuationModule) {
+        String childId = intentGoalBean.getIntent().getIntentId();
+        IntentDeletionTransaction transaction = applicationContext.getBean(IntentDeletionTransaction.class);
+        long deadline = intentGoalBean.getDeletionDeadlineNanos();
+        transaction.execute(childId, deadline, exists -> {
+            if (!exists) {
+                boolean completed = applicationContext.getBean(IntentEventRecordService.class)
+                        .getRecordByPid(originalIntent.getIntentId(), IntentGoalType.DELETE.name()).stream()
+                        .anyMatch(record -> childId.equals(record.getIntentId())
+                                && IntentEventRecord.CONFIRMED_DELETION.equals(record.getIntentStatus()));
+                if (!completed) {
+                    throw new IllegalStateException(
+                            "Missing sub-intent without a confirmed deletion record: " + childId);
+                }
+                return;
+            }
+            intentGoalBean.setIntent(applicationContext.getBean(IntentService.class).getIntent(childId));
+            IntentDeletionTransaction.remainingTime(childId, deadline);
+            actuationModule.fulfillIntent(intentGoalBean, handler);
+            actuationModule.updateIntentOperationInfo(originalIntent, intentGoalBean);
+            IntentDeletionTransaction.remainingTime(childId, deadline);
+            if (!intentGoalBean.isDeferLocalDeletion()) {
+                actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
+                applicationContext.publishEvent(new IntentCreateEvent(this, originalIntent, intentGoalBean, handler,
+                        IntentEventRecord.CONFIRMED_DELETION));
+            }
+        });
     }
 
     private void publishSuccess() {

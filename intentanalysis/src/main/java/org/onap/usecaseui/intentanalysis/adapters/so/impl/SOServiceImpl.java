@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import retrofit2.Response;
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -113,21 +114,69 @@ public class SOServiceImpl implements SOService {
 
     @Override
     public int deleteIntentInstance(String instanceId) {
-        try {
-            Response<JSONObject> response = getSoApiCall().deleteIntentInstance(instanceId.substring(4)).execute();
-            JSONObject result = response.body();
-            if (response.isSuccessful() && result != null && result.getIntValue("code") == 200) {
-                return 1;
-            }
-            logger.error("SO deletion request failed with HTTP {} and application code {}", response.code(),
-                    result == null ? null : result.get("code"));
-            return 0;
-        }catch (Exception e) {
-            logger.error("delete instance to SO error :" + e);
-            return 0;
-        }
+        return deleteIntentInstance(instanceId, System.nanoTime() + TimeUnit.MINUTES.toNanos(5),
+                false);
     }
 
+    @Override
+    public int deleteIntentInstance(String instanceId, long deadlineNanos) {
+        return deleteIntentInstance(instanceId, deadlineNanos, true);
+    }
+
+    private int deleteIntentInstance(String instanceId, long deadlineNanos, boolean confirm) {
+        try {
+            String id = instanceId.substring(4);
+            if (confirm) {
+                return awaitConfirmedDeletion(id, deadlineNanos);
+            }
+            Response<JSONObject> response = RestfulServices.executeBefore(getSoApiCall().deleteIntentInstance(id),
+                    deadlineNanos);
+            return successfulResult(response) == null ? 0 : 1;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            logger.error("Could not delete UUI instance {}", instanceId, e);
+        }
+        return 0;
+    }
+
+    private int awaitConfirmedDeletion(String instanceId, long deadlineNanos) throws IOException, InterruptedException {
+        Integer attempt = null;
+        long remaining;
+        while ((remaining = deadlineNanos - System.nanoTime()) > 0) {
+            JSONObject result = successfulResult(RestfulServices.executeBefore(
+                    getSoApiCall().deleteIntentInstanceConfirmed(instanceId, attempt,
+                            Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining))), deadlineNanos));
+            if (result == null) {
+                return 0;
+            }
+            Object data = result.get("data");
+            if ("deleted".equals(data) || "already-absent".equals(data)) {
+                return 1;
+            }
+            if (!(data instanceof JSONObject) && !(data instanceof java.util.Map)) {
+                return 0;
+            }
+            JSONObject progress = result.getJSONObject("data");
+            attempt = progress.getInteger("attempt");
+            if (!"pending".equals(progress.getString("status")) || attempt == null || attempt < 0) {
+                return 0;
+            }
+            TimeUnit.NANOSECONDS.sleep(Math.min(TimeUnit.MILLISECONDS.toNanos(100),
+                    deadlineNanos - System.nanoTime()));
+        }
+        return 0;
+    }
+
+    private JSONObject successfulResult(Response<JSONObject> response) {
+        JSONObject result = response.body();
+        if (response.isSuccessful() && result != null && result.getIntValue("code") == 200) {
+            return result;
+        }
+        logger.error("UUI deletion returned HTTP {} and application code {}", response.code(),
+                result == null ? null : result.get("code"));
+        return null;
+    }
 
     @Override
     public ResultHeader createIntentInstance(Map<String, Object> params) {

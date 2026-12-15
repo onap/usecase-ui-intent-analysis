@@ -75,4 +75,12 @@ public interface PolicyAPICall {
         @Path("policyTypeVersion") String policyTypeVersion, @Path("policyName") String policyName,
         @Path("policyVersion") String policyVersion);
 
+    @Headers("Accept: application/json")
+    @GET("/policy/api/v1/policytypes/{policyType}/versions/{typeVersion}/policies/{policyName}")
+    Call<ResponseBody> getPolicyVersions(@Path("policyType") String policyType, @Path("typeVersion") String typeVersion,
+            @Path("policyName") String policyName);
+
+    @Headers("Accept: application/json")
+    @GET("/policy/pap/v1/policies/deployed/{policyName}/{version}")
+    Call<ResponseBody> getDeploymentStatus(@Path("policyName") String policyName, @Path("version") String version);
 }

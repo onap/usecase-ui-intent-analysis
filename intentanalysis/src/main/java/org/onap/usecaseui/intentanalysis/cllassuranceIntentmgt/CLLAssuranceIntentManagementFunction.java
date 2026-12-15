@@ -36,7 +36,6 @@ import org.springframework.stereotype.Component;
 
 import jakarta.annotation.Resource;
 import java.time.LocalDateTime;
-import java.util.concurrent.FutureTask;
 
 @Slf4j
 @Data
@@ -82,8 +81,7 @@ public class CLLAssuranceIntentManagementFunction extends IntentManagementFuncti
             log.debug("cllAssurance Intent {} begin time:{}", intentGoalBean.getIntentGoalType(), LocalDateTime.now());
             log.debug(Thread.currentThread().getName());
             CreateCallable assuranceCallable = new CreateCallable(originalIntent, intentGoalBean, handler, applicationContext);
-            FutureTask<String> futureTask = new FutureTask<>(assuranceCallable);
-            executor.submit(futureTask);
+            assuranceCallable.submit(executor);
         } catch (Exception ex) {
             if (intentGoalBean.isRequireSuccessfulDeletion()) {
                 intentGoalBean.getDeletionCompletion().completeExceptionally(ex);

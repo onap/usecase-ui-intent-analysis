@@ -28,6 +28,12 @@ public class IntentGoalBean {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     private CompletableFuture<Void> deletionCompletion;
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private long deletionDeadlineNanos;
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private boolean deferLocalDeletion;
 
     public boolean isRequireSuccessfulDeletion() {
         return deletionCompletion != null;

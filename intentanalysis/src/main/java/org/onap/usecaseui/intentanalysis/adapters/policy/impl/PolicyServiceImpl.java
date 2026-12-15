@@ -19,19 +19,27 @@ package org.onap.usecaseui.intentanalysis.adapters.policy.impl;
 import static java.net.HttpURLConnection.HTTP_BAD_REQUEST;
 import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
 
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONPath;
 import com.alibaba.fastjson2.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import okhttp3.MediaType;
 import okhttp3.RequestBody;
 import okhttp3.ResponseBody;
 import org.apache.ibatis.io.Resources;
 import org.onap.usecaseui.intentanalysis.adapters.policy.PolicyService;
 import org.onap.usecaseui.intentanalysis.adapters.policy.apicall.PolicyAPICall;
+import org.onap.usecaseui.intentanalysis.adapters.policy.apicall.SliceAssuranceApi;
 import org.onap.usecaseui.intentanalysis.adapters.policy.apicall.PolicyAuthConfig;
 import org.onap.usecaseui.intentanalysis.util.RestfulServices;
 import org.slf4j.Logger;
@@ -39,6 +47,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import retrofit2.Call;
 import retrofit2.Response;
 
 @Service
@@ -46,10 +55,17 @@ public class PolicyServiceImpl implements PolicyService {
 
     private static final Logger logger = LoggerFactory.getLogger(PolicyServiceImpl.class);
 
+    private final ReentrantLock policyUpdates = new ReentrantLock();
+
     private PolicyAPICall policyAPICall;
 
     @Value("${rest.msb.base-url:}")
     private String msbBaseUrl;
+
+    @Value("${rest.slice-analysis.base-url:http://dcae-slice-analysis-ms:8080/}")
+    private String sliceAnalysisUrl;
+
+    private SliceAssuranceApi sliceAssuranceApi;
 
     @Autowired
     PolicyAuthConfig policyAuthConfig;
@@ -109,74 +125,240 @@ public class PolicyServiceImpl implements PolicyService {
                 ModifyCLLPolicyConstants.policyVersion);
     }
 
-    /** Updates the shared slice monitoring policy using the current version from Policy. */
     @Override
-    public synchronized boolean updateIntentConfigPolicy(String cllId, String originalBW, String closedLoopStatus) {
+    public boolean updateIntentConfigPolicy(String cllId, String originalBW, String closedLoopStatus) {
+        return replacePolicy(cllId, originalBW, closedLoopStatus, defaultDeadline(), false);
+    }
+
+    @Override
+    public boolean disableIntentConfigPolicy(String cllId, String originalBW, long deadlineNanos) {
+        return replacePolicy(cllId, originalBW, "false", deadlineNanos, true);
+    }
+
+    private boolean replacePolicy(String cllId, String bandwidth, String status, long deadline, boolean confirm) {
         try {
-            RequestBody typeBody = RequestBody.create(MediaType.parse("application/json"),
-                    readPolicyTemplate("intent_configs_policy_type.json"));
-            Response<ResponseBody> type = getPolicyAPICall().createPolicyType(typeBody).execute();
-            logger.info("Create intent configuration policy type, code: {} body: {}", type.code(),
-                    getResponseBodyStr(type));
-            if (!type.isSuccessful()) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0 || !policyUpdates.tryLock(remaining, TimeUnit.NANOSECONDS)) {
                 return false;
             }
-
-            String policyName = IntentConfigPolicyConstants.policyName;
-            String policyType = IntentConfigPolicyConstants.policyType;
-            String policyTypeVersion = IntentConfigPolicyConstants.policyTypeVersion;
-            Response<ResponseBody> current = getPolicyAPICall()
-                    .getPolicy(policyType, policyTypeVersion, policyName, "latest").execute();
-            String currentBody = getResponseBodyStr(current);
-            String version = IntentConfigPolicyConstants.policyVersion;
-            if (current.isSuccessful()) {
-                Object latestVersion = JSONPath.extract(currentBody,
-                        "$.topology_template.policies[0]['" + policyName + "'].version");
-                if (!(latestVersion instanceof String previous) || !previous.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) {
-                    logger.error("Invalid version in latest intent configuration policy: {}", latestVersion);
-                    return false;
-                }
-                if (!undeployAndRemovePolicy(policyName, previous)) {
-                    return false;
-                }
-                int patchStart = previous.lastIndexOf('.') + 1;
-                version = previous.substring(0, patchStart)
-                        + new BigInteger(previous.substring(patchStart)).add(BigInteger.ONE);
-            } else if (current.code() != HTTP_NOT_FOUND) {
-                logger.error("Read latest intent configuration policy failed, code: {} body: {}",
-                        current.code(), currentBody);
-                return false;
+            try {
+                return replacePolicyUnderLock(cllId, bandwidth, status, deadline, confirm);
+            } finally {
+                policyUpdates.unlock();
             }
-
-            JSONObject policyBody = JSONObject.parseObject(readPolicyTemplate("intent_configs_policy.json"));
-            JSONObject policy = policyBody.getJSONObject("topology_template").getJSONArray("policies")
-                    .getJSONObject(0).getJSONObject(policyName);
-            policy.put("version", version);
-            policy.getJSONObject("metadata").put("policy-version", version);
-            JSONObject properties = policy.getJSONObject("properties");
-            properties.put("cllId", cllId);
-            properties.put("originalBw", originalBW);
-            properties.put("closedLoopStatus", closedLoopStatus);
-            RequestBody policyReq = RequestBody.create(MediaType.parse("application/json"), policyBody.toString());
-            Response<ResponseBody> created = getPolicyAPICall()
-                    .createPolicy(policyType, policyTypeVersion, policyReq).execute();
-            logger.info("Create intent configuration policy, code: {} body: {}", created.code(),
-                    getResponseBodyStr(created));
-            if (!created.isSuccessful()) {
-                return false;
-            }
-
-            JSONObject deployment = JSONObject.parseObject(readPolicyTemplate("deploy_intent_configs.json"));
-            deployment.getJSONArray("policies").getJSONObject(0).put("policy-version", version);
-            RequestBody deployReq = RequestBody.create(MediaType.parse("application/json"), deployment.toString());
-            Response<ResponseBody> deployed = getPolicyAPICall().deployPolicy(deployReq).execute();
-            logger.info("Deploy intent configuration policy, code: {} body: {}", deployed.code(),
-                    getResponseBodyStr(deployed));
-            return deployed.isSuccessful();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (IOException | JSONException e) {
-            logger.error("Exception in update intent configuration policy.", e);
+            logger.error("Could not replace intent configuration policy", e);
             return false;
         }
+    }
+
+    private boolean replacePolicyUnderLock(String cllId, String bandwidth, String status, long deadline,
+            boolean confirm) throws IOException, InterruptedException {
+        RequestBody typeBody = jsonRequest(readPolicyTemplate("intent_configs_policy_type.json"));
+        if (!succeeded(getPolicyAPICall().createPolicyType(typeBody), deadline, "Create policy type")) {
+            return false;
+        }
+        String policyName = IntentConfigPolicyConstants.policyName;
+        String policyType = IntentConfigPolicyConstants.policyType;
+        String typeVersion = IntentConfigPolicyConstants.policyTypeVersion;
+        NavigableMap<String, JSONObject> versions = readPolicyVersions(policyName, policyType, typeVersion, deadline);
+        JSONObject latest = versions.isEmpty() ? new JSONObject() : versions.lastEntry().getValue();
+        if (bandwidth == null) {
+            bandwidth = versions.descendingMap().values().stream()
+                    .filter(properties -> cllId.equals(properties.getString("cllId")))
+                    .map(properties -> properties.getString("originalBw"))
+                    .filter(Objects::nonNull)
+                    .findFirst().orElse(null);
+        }
+        int originalBandwidth;
+        try {
+            originalBandwidth = Integer.parseInt(bandwidth);
+            bandwidth = Integer.toString(originalBandwidth);
+        } catch (NumberFormatException e) {
+            logger.error("Invalid original bandwidth for CLL {}", cllId);
+            return false;
+        }
+
+        String version;
+        boolean samePolicy = cllId.equals(latest.getString("cllId")) && bandwidth.equals(latest.getString("originalBw"))
+                && status.equals(latest.getString("closedLoopStatus"));
+        if (confirm && samePolicy
+                && deploymentStatus(policyName, versions.lastKey(), deadline) != Deployment.FAILED) {
+            version = versions.lastKey();
+        } else {
+            version = versions.isEmpty() ? IntentConfigPolicyConstants.policyVersion : nextVersion(versions.lastKey());
+            RequestBody replacement = buildReplacement(policyName, version, cllId, bandwidth, status);
+            // Persist the new version before retiring any old version so a retry can always recover it.
+            if (!succeeded(getPolicyAPICall().createPolicy(policyType, typeVersion, replacement), deadline,
+                    "Create replacement policy")) {
+                return false;
+            }
+        }
+
+        for (String previous : versions.headMap(version, false).keySet()) {
+            if (!undeployPolicy(policyName, previous, deadline)) {
+                return false;
+            }
+        }
+
+        JSONObject deployment = JSONObject.parseObject(readPolicyTemplate("deploy_intent_configs.json"));
+        deployment.getJSONArray("policies").getJSONObject(0).put("policy-version", version);
+        if (!succeeded(getPolicyAPICall().deployPolicy(
+                jsonRequest(deployment.toString())), deadline, "Deploy policy")) {
+            return false;
+        }
+        if (!confirm) {
+            return true;
+        }
+        if (!awaitDeployment(policyName, version, deadline) || !awaitAssuranceDisabled(cllId, originalBandwidth, deadline)) {
+            return false;
+        }
+        // Only retire superseded definitions after confirmation. Other CLLs may need their bandwidth.
+        for (var previous : versions.headMap(version, false).entrySet()) {
+            if (cllId.equals(previous.getValue().getString("cllId"))) {
+                removePolicy(policyName, previous.getKey(), deadline);
+            }
+        }
+        return true;
+    }
+
+    private NavigableMap<String, JSONObject> readPolicyVersions(String name, String type, String typeVersion,
+            long deadline) throws IOException {
+        Response<ResponseBody> response = RestfulServices.executeBefore(
+                getPolicyAPICall().getPolicyVersions(type, typeVersion, name), deadline);
+        String body = getResponseBodyStr(response);
+        NavigableMap<String, JSONObject> versions = new TreeMap<>(PolicyServiceImpl::compareVersions);
+        if (response.code() == HTTP_NOT_FOUND) {
+            return versions;
+        }
+        if (!response.isSuccessful()) {
+            throw new IOException("Could not read existing policy versions. HTTP " + response.code());
+        }
+        JSONObject template = JSONObject.parseObject(body);
+        JSONArray policies = template.getJSONObject("topology_template").getJSONArray("policies");
+        for (int index = 0; index < policies.size(); index++) {
+            JSONObject policy = policies.getJSONObject(index).getJSONObject(name);
+            String version = policy.getString("version");
+            if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) {
+                throw new IOException("Unexpected monitoring policy version: " + version);
+            }
+            JSONObject properties = policy.getJSONObject("properties");
+            versions.put(version, properties == null ? new JSONObject() : properties);
+        }
+        return versions;
+    }
+
+    private static int compareVersions(String first, String second) {
+        String[] left = first.split("\\.");
+        String[] right = second.split("\\.");
+        for (int index = 0; index < left.length; index++) {
+            int order = new BigInteger(left[index]).compareTo(new BigInteger(right[index]));
+            if (order != 0) {
+                return order;
+            }
+        }
+        return 0;
+    }
+
+    private static String nextVersion(String previous) {
+        int patch = previous.lastIndexOf('.') + 1;
+        return previous.substring(0, patch) + new BigInteger(previous.substring(patch)).add(BigInteger.ONE);
+    }
+
+    private static RequestBody buildReplacement(String name, String version, String cllId, String bandwidth,
+            String status) throws IOException {
+        JSONObject body = JSONObject.parseObject(readPolicyTemplate("intent_configs_policy.json"));
+        JSONObject policy = body.getJSONObject("topology_template").getJSONArray("policies").getJSONObject(0)
+                .getJSONObject(name);
+        policy.put("version", version);
+        policy.getJSONObject("metadata").put("policy-version", version);
+        JSONObject properties = policy.getJSONObject("properties");
+        properties.put("cllId", cllId);
+        properties.put("originalBw", bandwidth);
+        properties.put("closedLoopStatus", status);
+        return jsonRequest(body.toString());
+    }
+
+    private enum Deployment {
+        PENDING, APPLIED, FAILED
+    }
+
+    private boolean awaitDeployment(String name, String version, long deadline)
+            throws IOException, InterruptedException {
+        while (deadline - System.nanoTime() > 0) {
+            Deployment deployment = deploymentStatus(name, version, deadline);
+            if (deployment != Deployment.PENDING) {
+                return deployment == Deployment.APPLIED;
+            }
+            pauseBeforePoll(deadline);
+        }
+        return false;
+    }
+
+    private Deployment deploymentStatus(String name, String version, long deadline) throws IOException {
+        Response<ResponseBody> response = RestfulServices.executeBefore(
+                getPolicyAPICall().getDeploymentStatus(name, version), deadline);
+        String body = getResponseBodyStr(response);
+        if (response.code() == HTTP_NOT_FOUND) {
+            return Deployment.PENDING;
+        }
+        if (!response.isSuccessful()) {
+            throw new IOException("Could not read Policy deployment status. HTTP " + response.code());
+        }
+        JSONObject counts = JSONObject.parseObject(body);
+        if (counts.getIntValue("failure-count") > 0) {
+            return Deployment.FAILED;
+        }
+        if (counts.getIntValue("success-count") > 0 && counts.getIntValue("incomplete-count") == 0) {
+            return Deployment.APPLIED;
+        }
+        return Deployment.PENDING;
+    }
+
+    private boolean awaitAssuranceDisabled(String cllId, int bandwidth, long deadline)
+            throws IOException, InterruptedException {
+        if (sliceAssuranceApi == null) {
+            sliceAssuranceApi = RestfulServices.create(sliceAnalysisUrl, SliceAssuranceApi.class);
+        }
+        while (deadline - System.nanoTime() > 0) {
+            Response<ResponseBody> response = RestfulServices.executeBefore(
+                    sliceAssuranceApi.getStatus(cllId), deadline);
+            String body = getResponseBodyStr(response);
+            if (response.isSuccessful()) {
+                JSONObject applied = JSONObject.parseObject(body);
+                BigDecimal appliedBandwidth = applied.getBigDecimal("originalBw");
+                if (Boolean.FALSE.equals(applied.getBoolean("closedLoopStatus")) && appliedBandwidth != null
+                        && appliedBandwidth.compareTo(BigDecimal.valueOf(bandwidth)) == 0) {
+                    return true;
+                }
+            } else {
+                logger.warn("Slice Analysis assurance status returned HTTP {} for CLL {}", response.code(), cllId);
+                return false;
+            }
+            pauseBeforePoll(deadline);
+        }
+        return false;
+    }
+
+    private static void pauseBeforePoll(long deadline) throws InterruptedException {
+        TimeUnit.NANOSECONDS.sleep(Math.min(TimeUnit.MILLISECONDS.toNanos(100), deadline - System.nanoTime()));
+    }
+
+    private boolean succeeded(Call<ResponseBody> request, long deadline, String description) throws IOException {
+        Response<ResponseBody> result = RestfulServices.executeBefore(request, deadline);
+        logger.info("{} returned HTTP {}: {}", description, result.code(), getResponseBodyStr(result));
+        return result.isSuccessful();
+    }
+
+    private static RequestBody jsonRequest(String body) {
+        return RequestBody.create(MediaType.parse("application/json"), body);
+    }
+
+    private static long defaultDeadline() {
+        return System.nanoTime() + TimeUnit.MINUTES.toNanos(5);
     }
 
     private boolean undeployAndRemovePolicyIfExist(String policyType, String policyTypeVersion, String policyName,
@@ -188,22 +370,29 @@ public class PolicyServiceImpl implements PolicyService {
             if (response.code() == HTTP_NOT_FOUND) {
                 return true;
             }
-            return response.isSuccessful() && undeployAndRemovePolicy(policyName, policyVersion);
+            return response.isSuccessful() && undeployAndRemovePolicy(policyName, policyVersion, defaultDeadline());
         } catch (IOException e) {
             logger.error("Exception in undeploy and remove policy.", e);
             return false;
         }
     }
 
-    private boolean undeployAndRemovePolicy(String policyName, String policyVersion) throws IOException {
-        Response<ResponseBody> undeployed = getPolicyAPICall().undeployPolicy(policyName, policyVersion).execute();
+    private boolean undeployAndRemovePolicy(String policyName, String policyVersion, long deadline) throws IOException {
+        return undeployPolicy(policyName, policyVersion, deadline) && removePolicy(policyName, policyVersion, deadline);
+    }
+
+    private boolean undeployPolicy(String policyName, String policyVersion, long deadline) throws IOException {
+        Response<ResponseBody> undeployed = RestfulServices.executeBefore(
+                getPolicyAPICall().undeployPolicy(policyName, policyVersion), deadline);
         String body = getResponseBodyStr(undeployed);
         logger.info("Undeploy policy, code: {} body: {}", undeployed.code(), body);
-        if (!undeployed.isSuccessful() && undeployed.code() != HTTP_NOT_FOUND
-                && !isAlreadyUndeployed(undeployed.code(), body, policyName, policyVersion)) {
-            return false;
-        }
-        Response<ResponseBody> removed = getPolicyAPICall().removePolicy(policyName, policyVersion).execute();
+        return undeployed.isSuccessful() || undeployed.code() == HTTP_NOT_FOUND
+                || isAlreadyUndeployed(undeployed.code(), body, policyName, policyVersion);
+    }
+
+    private boolean removePolicy(String policyName, String policyVersion, long deadline) throws IOException {
+        Response<ResponseBody> removed = RestfulServices.executeBefore(
+                getPolicyAPICall().removePolicy(policyName, policyVersion), deadline);
         logger.info("Remove policy, code: {} body: {}", removed.code(), getResponseBodyStr(removed));
         return removed.isSuccessful() || removed.code() == HTTP_NOT_FOUND;
     }

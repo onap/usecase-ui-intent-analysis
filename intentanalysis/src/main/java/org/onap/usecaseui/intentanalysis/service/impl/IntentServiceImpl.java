@@ -115,11 +115,11 @@ public class IntentServiceImpl implements IntentService {
         return intent;
     }
 
+    @Transactional
     @Override
     public Intent updateIntent(Intent intent) {
         String intentId = intent.getIntentId();
-        Intent intentFromDB = intentService.getIntent(intentId);
-        if (intentFromDB == null) {
+        if (intentMapper.lockIntent(intentId) == null) {
             String msg = String.format("Intent id %s doesn't exist in database.", intentId);
             log.error(msg);
             throw new DataBaseException(msg, ResponseConsts.RET_QUERY_DATA_EMPTY);
@@ -136,10 +136,10 @@ public class IntentServiceImpl implements IntentService {
         return intentService.getIntent(intentId);
     }
 
+    @Transactional
     @Override
     public void deleteIntent(String intentId) {
-        Intent intent = intentService.getIntent(intentId);
-        if (intent == null) {
+        if (intentMapper.lockIntent(intentId) == null) {
             String msg = String.format("Intent id %s doesn't exist in database.", intentId);
             log.error(msg);
             throw new DataBaseException(msg, ResponseConsts.RET_QUERY_DATA_EMPTY);

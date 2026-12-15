@@ -23,20 +23,28 @@ import org.onap.usecaseui.intentanalysis.bean.models.Expectation;
 import org.onap.usecaseui.intentanalysis.bean.models.FulfillmentInfo;
 import org.onap.usecaseui.intentanalysis.bean.models.Intent;
 import org.onap.usecaseui.intentanalysis.bean.models.IntentGoalBean;
+import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
+import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.contextService.IntentContextService;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.ActuationModule;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.DecisionModule;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.KnowledgeModule;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentinterfaceservice.IntentInterfaceService;
+import org.onap.usecaseui.intentanalysis.service.IntentDeletionTransaction;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationContext;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.Resource;
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Data
@@ -65,9 +73,48 @@ public class FormatIntentInputManagementFunction extends IntentManagementFunctio
     @Autowired
     IntentInterfaceService intentInterfaceService;
     @Autowired
-    ApplicationContext applicationContext;
-    @Autowired
     IntentService intentService;
+
+    @Autowired
+    private IntentDeletionTransaction deletionTransaction;
+
+    @Resource(name = "intentDeletionExecutor")
+    private ThreadPoolTaskExecutor deletionExecutor;
+
+    @Value("${intent.delete.timeout-ms:300000}")
+    private long deleteTimeoutMillis;
+
+    public void deleteIntentById(String intentId) {
+        long budget = TimeUnit.MILLISECONDS.toNanos(deleteTimeoutMillis);
+        if (budget <= 0) {
+            throw new CommonException("Intent deletion deadline expired", ResponseConsts.RESPONSE_ERROR);
+        }
+        long deadline = System.nanoTime() + budget;
+        // Bound the request even while JDBC is waiting for a connection or finishing a statement.
+        Future<?> deletion = deletionExecutor.submit(() -> deletionTransaction.execute(intentId, deadline, exists -> {
+            if (exists) {
+                Intent intent = intentService.getIntent(intentId);
+                IntentGoalBean goal = new IntentGoalBean(intent, IntentGoalType.DELETE);
+                goal.setDeletionDeadlineNanos(deadline);
+                receiveIntentAsOwner(goal);
+            }
+        }));
+        try {
+            deletion.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            deletion.cancel(true);
+            throw IntentDeletionTransaction.timedOut(intentId);
+        } catch (InterruptedException e) {
+            deletion.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new CommonException("Interrupted while deleting intent " + intentId, ResponseConsts.RESPONSE_ERROR);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) {
+                throw failure;
+            }
+            throw new IllegalStateException("Could not delete intent " + intentId, e.getCause());
+        }
+    }
 
     @Transactional(rollbackFor = Exception.class)
     @Override
@@ -75,7 +122,7 @@ public class FormatIntentInputManagementFunction extends IntentManagementFunctio
 
         IntentGoalBean originIntentGoalBean = detection(intentGoalBean);
         LinkedHashMap<IntentGoalBean, IntentManagementFunction> linkedMap = investigation(originIntentGoalBean);
-        implementIntent(intentGoalBean.getIntent(), linkedMap);
+        implementIntent(intentGoalBean.getIntent(), linkedMap, intentGoalBean.getDeletionDeadlineNanos());
         generationIntentReport(intentGoalBean);
     }
 
@@ -112,6 +159,11 @@ public class FormatIntentInputManagementFunction extends IntentManagementFunctio
     }
 
     public boolean implementIntent(Intent originIntent, LinkedHashMap<IntentGoalBean, IntentManagementFunction> linkedIntentMap) {
+        return implementIntent(originIntent, linkedIntentMap, 0);
+    }
+
+    private boolean implementIntent(Intent originIntent,
+            LinkedHashMap<IntentGoalBean, IntentManagementFunction> linkedIntentMap, long deadline) {
         for (Map.Entry<IntentGoalBean, IntentManagementFunction> next : linkedIntentMap.entrySet()) {
             IntentGoalBean newIntentGoalBean = next.getKey();
             IntentGoalType intentGoalType = newIntentGoalBean.getIntentGoalType();
@@ -139,9 +191,18 @@ public class FormatIntentInputManagementFunction extends IntentManagementFunctio
                         new IntentGoalBean(subIntent, IntentGoalType.UPDATE), next.getValue());
             } else {
                 //deal with userInput intent
+                if (deadline != 0) {
+                    IntentDeletionTransaction.remainingTime(originIntent.getIntentId(), deadline);
+                }
                 actuationModule.deleteIntentToDb(originIntent);
                 // intent-Distribution-delete
-                boolean isAcceptDelete = intentInterfaceService.deleteInterface(originIntent, next.getKey(), next.getValue());
+                newIntentGoalBean.setDeletionDeadlineNanos(deadline);
+                boolean accepted = intentInterfaceService.deleteInterface(
+                        originIntent, newIntentGoalBean, next.getValue());
+                if (!accepted && deadline != 0) {
+                    throw new CommonException("Business intent rejected deletion for " + originIntent.getIntentId(),
+                            ResponseConsts.RESPONSE_ERROR);
+                }
             }
         }
         return true;
