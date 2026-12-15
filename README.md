@@ -20,4 +20,17 @@ limitations under the License.
 
 # Intent Analysis Server
 
-This source repository contains the ONAP UUI intent ayalysis server code.
+This source repository contains the ONAP UUI Intent Analysis server.
+
+## CCVPN intent deletion
+
+Deploy the UUI Server confirmed-delete endpoint and the Slice Analysis
+assurance-status endpoint before deploying this version of Intent Analysis.
+An explicit DELETE retains the intent if SO cannot confirm teardown or Slice
+Analysis cannot confirm that assurance is disabled.
+
+Intent Analysis obtains the assurance state from `rest.slice-analysis.base-url`.
+The default is `http://dcae-slice-analysis-ms:8080/`. Set the URL to your Slice
+Analysis service with a trailing slash when its host or port differs.
+Set `intent.delete.timeout-ms` to configure the explicit DELETE deadline.
+The default is 300000 milliseconds.

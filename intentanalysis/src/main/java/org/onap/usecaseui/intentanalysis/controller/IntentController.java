@@ -107,13 +107,15 @@ public class IntentController {
     public ServiceResult removeIntentById(@PathVariable(INTENT_ID) String intentId) {
         log.info("Execute delete intent start");
         try {
-            Intent intent = intentService.getIntent(intentId);
-            formatIntentInputManagementFunction.receiveIntentAsOwner(new IntentGoalBean(intent,IntentGoalType.DELETE));
+            formatIntentInputManagementFunction.deleteIntentById(intentId);
             log.info("Execute delete intent finished");
             return new ServiceResult(new ResultHeader(RSEPONSE_SUCCESS, "delete intent success"));
         } catch (CommonException exception) {
             log.error("Execute delete intent Exception:", exception);
             return new ServiceResult(new ResultHeader(exception.getRetCode(), exception.getMessage()));
+        } catch (RuntimeException exception) {
+            log.error("Execute delete intent Exception:", exception);
+            return new ServiceResult(new ResultHeader(RESPONSE_ERROR, "Could not delete intent " + intentId));
         }
     }
 

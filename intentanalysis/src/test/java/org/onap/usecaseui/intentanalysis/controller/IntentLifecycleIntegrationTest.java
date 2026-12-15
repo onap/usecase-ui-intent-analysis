@@ -14,13 +14,16 @@
 
 package org.onap.usecaseui.intentanalysis.controller;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.delete;
 import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.notFound;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -44,6 +47,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.onap.usecaseui.intentanalysis.IntentAnalysisApplication;
+import org.onap.usecaseui.intentanalysis.formatintentinputMgt.FormatIntentInputManagementFunction;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -74,7 +78,9 @@ class IntentLifecycleIntegrationTest {
     private static final String POLICY_ID = "onap.dcae.slicems.config";
     private static final String POLICY_CREATE =
             POLICY_TYPES + "/onap.policies.monitoring.docker.slicems.app/versions/1.0.0/policies";
-    private static final String POLICY_LATEST = POLICY_CREATE + "/" + POLICY_ID + "/versions/latest";
+    private static final String POLICY_VERSIONS = POLICY_CREATE + "/" + POLICY_ID;
+    private static final String POLICY_STATUS = "/policy/pap/v1/policies/deployed/" + POLICY_ID + "/";
+    private static final String ASSURANCE_STATUS = "/api/v1/ccvpn/assurance/";
     private static final String POLICY_BODY = "$.topology_template.policies[0]['" + POLICY_ID + "']";
     private static final String POLICY_DEPLOY = "/policy/pap/v1/pdps/policies";
     private static final WireMockServer DOWNSTREAM =
@@ -89,11 +95,15 @@ class IntentLifecycleIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private FormatIntentInputManagementFunction formatIntents;
+
     @DynamicPropertySource
     static void downstreamEndpoints(DynamicPropertyRegistry properties) {
         DOWNSTREAM.start();
         properties.add("rest.msb.base-url", DOWNSTREAM::baseUrl);
         properties.add("rest.nlp.predict-url", () -> DOWNSTREAM.baseUrl() + NLP_PREDICTION);
+        properties.add("rest.slice-analysis.base-url", DOWNSTREAM::baseUrl);
     }
 
     @AfterAll
@@ -141,7 +151,7 @@ class IntentLifecycleIntegrationTest {
     @Test
     void createsAndDeploysTheNextPolicyVersionForAnExistingPolicy() throws IOException {
         stubDeliveryAndAssurance();
-        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_LATEST)).willReturn(okJson("""
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_VERSIONS)).willReturn(okJson("""
                 {"topology_template":{"policies":[{"onap.dcae.slicems.config":{"version":"1.0.0"}}]}}
                 """)));
         String existingPolicy = "/" + POLICY_ID + "/versions/1.0.0";
@@ -183,9 +193,9 @@ class IntentLifecycleIntegrationTest {
         String instanceId = provisionedInstanceId();
 
         String scenario = "Policy availability during deletion";
-        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_LATEST)).inScenario(scenario).whenScenarioStateIs(STARTED)
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_VERSIONS)).inScenario(scenario).whenScenarioStateIs(STARTED)
                 .willReturn(serverError()).willSetStateTo("Available"));
-        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_LATEST)).inScenario(scenario).whenScenarioStateIs("Available")
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_VERSIONS)).inScenario(scenario).whenScenarioStateIs("Available")
                 .willReturn(okJson("""
                         {"topology_template":{"policies":[{"onap.dcae.slicems.config":{"version":"1.0.0"}}]}}
                         """)));
@@ -193,11 +203,12 @@ class IntentLifecycleIntegrationTest {
         DOWNSTREAM.stubFor(delete(urlPathEqualTo(POLICY_DEPLOY + oldPolicy)).willReturn(okJson("{}")));
         DOWNSTREAM.stubFor(delete(urlPathEqualTo("/policy/api/v1/policies" + oldPolicy)).willReturn(okJson("{}")));
         stubPolicyVersion("1.0.1");
+        stubAssuranceConfirmation(instanceId, "1.0.1");
         String soScenario = "SO availability during deletion";
         DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE)).inScenario(soScenario).whenScenarioStateIs(STARTED)
                 .willReturn(okJson("{\"code\":500}")).willSetStateTo("Available"));
         DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE)).inScenario(soScenario).whenScenarioStateIs("Available")
-                .willReturn(okJson("{\"code\":200,\"data\":\"ok\"}")));
+                .willReturn(okJson("{\"code\":200,\"data\":\"deleted\"}")));
 
         assertDeleteFailedAndIntentStillExists(intentPath);
         DOWNSTREAM.verify(0, deleteRequestedFor(urlPathEqualTo(SO_DELETE)));
@@ -212,6 +223,168 @@ class IntentLifecycleIntegrationTest {
                 .withRequestBody(matchingJsonPath(POLICY_BODY + ".properties.originalBw", equalTo("1000"))));
         DOWNSTREAM.verify(2, deleteRequestedFor(urlPathEqualTo(SO_DELETE))
                 .withQueryParam("instanceId", equalTo(instanceId)));
+    }
+
+    @Test
+    void checksPapAndSliceAnalysisBeforeDeletingDelivery() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-confirm-assurance";
+        successfulBody(http.postForEntity("/intents", intentRequest(id), JsonNode.class));
+        String instanceId = provisionedInstanceId();
+        String path = "/intents/" + id;
+        stubAssuranceConfirmation(instanceId, "1.0.0");
+        String pap = POLICY_STATUS + "1.0.0";
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(pap)).inScenario("pap").whenScenarioStateIs(STARTED)
+                .willReturn(okJson("{\"success-count\":0,\"incomplete-count\":1}")).willSetStateTo("deployed"));
+        String assurance = ASSURANCE_STATUS + "cll-" + instanceId;
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(assurance)).inScenario("slice").whenScenarioStateIs(STARTED)
+                .willReturn(okJson("{\"closedLoopStatus\":true,\"originalBw\":1000}")).willSetStateTo("applied"));
+
+        successfulBody(http.exchange(path, HttpMethod.DELETE, null, JsonNode.class));
+        DOWNSTREAM.verify(2, getRequestedFor(urlPathEqualTo(pap)));
+        DOWNSTREAM.verify(2, getRequestedFor(urlPathEqualTo(assurance)));
+        var ordered = DOWNSTREAM.getAllServeEvents();
+        assertThat(ordered.get(0).getRequest().getUrl()).startsWith(SO_DELETE);
+    }
+
+    @Test
+    void stagesAnotherPolicyVersionAfterPapReportsATerminalFailure() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-pap-failed";
+        String path = "/intents/" + id;
+        successfulBody(http.postForEntity("/intents", intentRequest(id), JsonNode.class));
+        String instanceId = provisionedInstanceId();
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_STATUS + "1.0.0"))
+                .willReturn(okJson("{\"failure-count\":1}")));
+
+        JsonNode failed = http.exchange(path, HttpMethod.DELETE, null, JsonNode.class).getBody();
+        assertThat(failed.at("/result_header/result_code").asInt()).isEqualTo(500);
+        DOWNSTREAM.verify(0, deleteRequestedFor(urlPathEqualTo(SO_DELETE)));
+
+        String disabledVersion = """
+                {"topology_template":{"policies":[{"onap.dcae.slicems.config":{"version":"1.0.0",
+                "properties":{"cllId":"cll-%s","originalBw":"1000","closedLoopStatus":"false"}}}]}}
+                """.formatted(instanceId);
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_VERSIONS)).willReturn(okJson(disabledVersion)));
+        String versionedPolicy = "/" + POLICY_ID + "/versions/1.0.0";
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(POLICY_DEPLOY + versionedPolicy)).willReturn(okJson("{}")));
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo("/policy/api/v1/policies" + versionedPolicy))
+                .willReturn(okJson("{}")));
+        stubPolicyVersion("1.0.1");
+        stubAssuranceConfirmation(instanceId, "1.0.1");
+
+        successfulBody(http.exchange(path, HttpMethod.DELETE, null, JsonNode.class));
+        DOWNSTREAM.verify(1, postRequestedFor(urlPathEqualTo(POLICY_CREATE))
+                .withRequestBody(matchingJsonPath(POLICY_BODY + ".version", equalTo("1.0.1"))));
+    }
+
+    @Test
+    void pollsTheSameSoAttemptUntilItCompletes() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-poll-so-attempt";
+        successfulBody(http.postForEntity("/intents", deliveryIntentRequest(id), JsonNode.class));
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE)).withQueryParam("confirm", equalTo("true"))
+                .withQueryParam("attempt", absent())
+                .willReturn(okJson("{\"code\":200,\"data\":{\"status\":\"pending\",\"attempt\":0}}")));
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE)).withQueryParam("confirm", equalTo("true"))
+                .withQueryParam("attempt", equalTo("0"))
+                .willReturn(okJson("{\"code\":200,\"data\":\"deleted\"}")));
+
+        successfulBody(http.exchange("/intents/" + id, HttpMethod.DELETE, null, JsonNode.class));
+        DOWNSTREAM.verify(1, deleteRequestedFor(urlPathEqualTo(SO_DELETE)).withQueryParam("attempt", absent()));
+        DOWNSTREAM.verify(1, deleteRequestedFor(urlPathEqualTo(SO_DELETE)).withQueryParam("attempt", equalTo("0")));
+    }
+
+    @Test
+    void doesNotCommitAChildDeletionWhenUuiExceedsTheDeadline() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-delete-deadline";
+        successfulBody(http.postForEntity("/intents", deliveryIntentRequest(id), JsonNode.class));
+        String path = "/intents/" + id;
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE))
+                .willReturn(okJson("{\"code\":200,\"data\":\"deleted\"}").withFixedDelay(2300)));
+
+        long originalTimeout = formatIntents.getDeleteTimeoutMillis();
+        formatIntents.setDeleteTimeoutMillis(1000);
+        try {
+            JsonNode response = http.exchange(path, HttpMethod.DELETE, null, JsonNode.class).getBody();
+            assertThat(response.at("/result_header/result_code").asInt()).isEqualTo(500);
+            await().atMost(Duration.ofSeconds(4)).untilAsserted(() ->
+                    DOWNSTREAM.verify(1, deleteRequestedFor(urlPathEqualTo(SO_DELETE))));
+            assertThat(jdbc.queryForObject(
+                    "select count(*) from intent_event_record where intent_name = ? and operate_type = 'DELETE'",
+                    Integer.class, "CLL Delivery " + id)).isZero();
+        } finally {
+            formatIntents.setDeleteTimeoutMillis(originalTimeout);
+        }
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE))
+                .willReturn(okJson("{\"code\":200,\"data\":\"already-absent\"}")));
+        successfulBody(http.exchange(path, HttpMethod.DELETE, null, JsonNode.class));
+    }
+
+    @Test
+    void rejectsUnconfirmedSuccessFromAnOlderUuiServer() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-unconfirmed-so";
+        successfulBody(http.postForEntity("/intents", deliveryIntentRequest(id), JsonNode.class));
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE))
+                .willReturn(okJson("{\"code\":200,\"data\":\"ok\"}")));
+
+        String path = "/intents/" + id;
+        JsonNode response = http.exchange(path, HttpMethod.DELETE, null, JsonNode.class).getBody();
+        assertThat(response.at("/result_header/result_code").asInt()).isEqualTo(500);
+        assertThat(successfulBody(http.getForEntity(path, JsonNode.class)).path("intentId").asText()).isEqualTo(id);
+    }
+
+    @Test
+    void retainsAssuranceBandwidthWhenAnUpdateRemovesDelivery() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-retain-original-bandwidth";
+        String path = "/intents/" + id;
+        ObjectNode updated = (ObjectNode) successfulBody(
+                http.postForEntity("/intents", intentRequest(id), JsonNode.class));
+        String instanceId = provisionedInstanceId();
+        String bandwidthContextId = jdbc.queryForObject("""
+                select c.context_id from context c
+                join intent i on i.intent_id = c.parent_id
+                join expectation e on e.intent_id = i.intent_id
+                join object_instance oi on oi.parent_id = e.expectation_id
+                where c.context_name = 'CLL original bandwidth' and oi.object_instance = ?
+                """, String.class, "cll-" + instanceId);
+        jdbc.update("delete from condition where parent_id = ?", bandwidthContextId);
+        jdbc.update("delete from context where context_id = ?", bandwidthContextId);
+        ((ArrayNode) updated.path("intentExpectations")).remove(0);
+        successfulBody(http.exchange(path, HttpMethod.PUT, new HttpEntity<>(updated), JsonNode.class));
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                DOWNSTREAM.verify(1, deleteRequestedFor(urlPathEqualTo(SO_DELETE))));
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("""
+                        select count(*) from context c join condition b on c.context_id = b.parent_id
+                        where c.context_name = 'CLL original bandwidth' and b.condition_name = ?
+                        """, Integer.class, "cll-" + instanceId)).isEqualTo(1));
+        stubAssuranceConfirmation(instanceId, "1.0.0");
+        DOWNSTREAM.resetRequests();
+
+        successfulBody(http.exchange(path, HttpMethod.DELETE, null, JsonNode.class));
+        DOWNSTREAM.verify(1, postRequestedFor(urlPathEqualTo(POLICY_CREATE))
+                .withRequestBody(matchingJsonPath(POLICY_BODY + ".properties.originalBw", equalTo("1000"))));
+    }
+
+    @Test
+    void reportsAMissingBusinessIntentAndRetainsTheParent() throws IOException {
+        stubDeliveryAndAssurance();
+        String id = "http-missing-business-intent";
+        String path = "/intents/" + id;
+        successfulBody(http.postForEntity("/intents", deliveryIntentRequest(id), JsonNode.class));
+        String businessId = jdbc.queryForObject("""
+                select d.condition_value from condition d join context c on c.context_id = d.parent_id
+                where c.context_name = 'subIntent info' and c.parent_id = ?
+                """, String.class, id);
+        jdbc.update("delete from intent where intent_id = ?", businessId);
+
+        JsonNode failed = http.exchange(path, HttpMethod.DELETE, null, JsonNode.class).getBody();
+        assertThat(failed.at("/result_header/result_message").asText()).contains("Missing business intent", id);
+        assertThat(successfulBody(http.getForEntity(path, JsonNode.class)).path("intentId").asText()).isEqualTo(id);
     }
 
     private void assertDeleteFailedAndIntentStillExists(String intentPath) {
@@ -330,8 +503,8 @@ class IntentLifecycleIntegrationTest {
         DOWNSTREAM.stubFor(post(urlPathEqualTo(NLP_PREDICTION)).withRequestBody(containing("bandwidth"))
                 .willReturn(okJson("{\"Value\":\"1000\"}")));
         DOWNSTREAM.stubFor(post(urlPathEqualTo(SO_CREATE)).willReturn(okJson("{}")));
-        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE)).willReturn(okJson("{\"code\":200,\"data\":\"ok\"}")));
-        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_LATEST)).willReturn(notFound()));
+        DOWNSTREAM.stubFor(delete(urlPathEqualTo(SO_DELETE)).willReturn(okJson("{\"code\":200,\"data\":\"deleted\"}")));
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_VERSIONS)).willReturn(notFound()));
         DOWNSTREAM.stubFor(post(urlPathEqualTo(POLICY_TYPES))
                 .withRequestBody(matchingJsonPath(
                         "$.policy_types['onap.policies.monitoring.docker.slicems.app'].version", equalTo("1.0.0")))
@@ -349,7 +522,14 @@ class IntentLifecycleIntegrationTest {
         DOWNSTREAM.stubFor(post(urlPathEqualTo(POLICY_DEPLOY))
                 .withRequestBody(matchingJsonPath("$.policies[0]['policy-id']", equalTo(POLICY_ID)))
                 .withRequestBody(matchingJsonPath("$.policies[0]['policy-version']", equalTo(version)))
-                .willReturn(okJson("{}")));
+                .willReturn(aResponse().withStatus(202)));
+    }
+
+    private void stubAssuranceConfirmation(String instanceId, String version) {
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(POLICY_STATUS + version))
+                .willReturn(okJson("{\"success-count\":1,\"failure-count\":0,\"incomplete-count\":0}")));
+        DOWNSTREAM.stubFor(get(urlPathEqualTo(ASSURANCE_STATUS + "cll-" + instanceId))
+                .willReturn(okJson("{\"closedLoopStatus\":false,\"originalBw\":1000}")));
     }
 
     private ObjectNode intentRequest(String intentId) throws IOException {

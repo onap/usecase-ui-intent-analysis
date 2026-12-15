@@ -21,6 +21,7 @@ import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
 import org.onap.usecaseui.intentanalysis.bean.models.*;
 import org.onap.usecaseui.intentanalysis.cllBusinessIntentMgt.CLLBusinessIntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
+import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.exception.IntentInputException;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.contextService.IntentContextService;
@@ -146,6 +147,10 @@ public class FormatIntentInputDecisionModule extends DecisionModule {
         LinkedHashMap<IntentGoalBean, IntentManagementFunction> intentMap = new LinkedHashMap<>();
         List<Intent> subIntentList = intentContextService.getSubIntentInfoFromContext(intentGoalBean.getIntent());
         for (Intent intent : subIntentList) {
+            if (intent == null) {
+                throw new CommonException("Missing business intent for " + intentGoalBean.getIntent().getIntentId(),
+                        ResponseConsts.RESPONSE_ERROR);
+            }
             IntentManagementFunction intentHandlerInfo = intentContextService.getHandlerInfo(intent);
             IntentGoalBean subIntentGoalBean = new IntentGoalBean(intent, IntentGoalType.DELETE);
             intentMap.put(subIntentGoalBean, intentHandlerInfo);

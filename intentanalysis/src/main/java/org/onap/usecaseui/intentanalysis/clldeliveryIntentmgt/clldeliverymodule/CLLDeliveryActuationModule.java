@@ -109,7 +109,9 @@ public class CLLDeliveryActuationModule extends ActuationModule {
         } else if (IntentGoalType.DELETE == intentGoalBean.getIntentGoalType()) {
             List<String> objectInstances = deliveryExpectation.getExpectationObject().getObjectInstance();
             for (String instanceId : objectInstances) {
-                if (soService.deleteIntentInstance(instanceId) != 1 && intentGoalBean.isRequireSuccessfulDeletion()) {
+                if (!intentGoalBean.isRequireSuccessfulDeletion()) {
+                    soService.deleteIntentInstance(instanceId);
+                } else if (soService.deleteIntentInstance(instanceId, intentGoalBean.getDeletionDeadlineNanos()) != 1) {
                     throw new CommonException("SO could not delete " + instanceId, ResponseConsts.RESPONSE_ERROR);
                 }
             }

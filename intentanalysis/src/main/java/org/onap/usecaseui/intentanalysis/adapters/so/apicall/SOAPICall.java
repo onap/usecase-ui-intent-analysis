@@ -36,6 +36,11 @@ public interface SOAPICall {
     @HTTP(method="DELETE", path="/api/usecaseui-server/v1/intent/deleteIntentInstance")
     Call<JSONObject> deleteIntentInstance(@Query("instanceId") String instanceId);
 
+    @HTTP(method = "DELETE", path = "/api/usecaseui-server/v1/intent/deleteIntentInstance")
+    Call<JSONObject> deleteIntentInstanceConfirmed(@Query("instanceId") String instanceId,
+            @Query("confirm") boolean confirm, @Query("attempt") Integer attempt,
+            @Header("X-Intent-Delete-Timeout-Ms") long timeoutMillis);
+
 
 
 }

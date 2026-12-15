@@ -20,22 +20,27 @@ import org.apache.commons.lang.StringUtils;
 import org.onap.usecaseui.intentanalysis.adapters.policy.PolicyService;
 import org.onap.usecaseui.intentanalysis.bean.enums.ExpectationType;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
+import org.onap.usecaseui.intentanalysis.bean.enums.OperatorType;
 import org.onap.usecaseui.intentanalysis.bean.models.*;
 import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
 import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.ActuationModule;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
+import org.onap.usecaseui.intentanalysis.util.CommonUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Component
 public class CLLAssuranceActuationModule extends ActuationModule {
+    private static final String BANDWIDTH_CONTEXT = "CLL original bandwidth";
+
     @Autowired
     private IntentService intentService;
 
@@ -51,20 +56,73 @@ public class CLLAssuranceActuationModule extends ActuationModule {
             return;
         }
         cllIds.forEach(cllId -> {
-            String bandwidth = getBandwidth(cllId);
+            String bandwidth = rememberedBandwidth(intent, cllId);
+            if (bandwidth == null) {
+                bandwidth = getBandwidth(cllId);
+            }
             IntentGoalType intentGoalType = intentGoalBean.getIntentGoalType();
             if (StringUtils.equalsIgnoreCase("create", intentGoalType.name())) {
                 policyService.updateIntentConfigPolicy(cllId, bandwidth, "true");
             } else if (StringUtils.equalsIgnoreCase("update", intentGoalType.name())) {
                 policyService.updateIntentConfigPolicy(cllId, bandwidth, "false");
             } else if (IntentGoalType.DELETE == intentGoalType) {
-                boolean disabled = policyService.updateIntentConfigPolicy(cllId, bandwidth, "false");
-                if (!disabled && intentGoalBean.isRequireSuccessfulDeletion()) {
+                if (!intentGoalBean.isRequireSuccessfulDeletion()) {
+                    policyService.updateIntentConfigPolicy(cllId, bandwidth, "false");
+                } else if (!policyService.disableIntentConfigPolicy(cllId, bandwidth,
+                        intentGoalBean.getDeletionDeadlineNanos())) {
                     throw new CommonException("Policy could not disable assurance for " + cllId,
                             ResponseConsts.RESPONSE_ERROR);
                 }
             }
         });
+    }
+
+    @Override
+    public void saveIntentToDb(Intent intent) {
+        rememberBandwidth(intent);
+        super.saveIntentToDb(intent);
+    }
+
+    public void rememberBandwidth(Intent intent) {
+        List<String> identifiers = getCLLId(intent);
+        if (CollectionUtils.isEmpty(identifiers)) {
+            return;
+        }
+        List<Condition> bandwidths = new ArrayList<>();
+        for (String cllId : identifiers) {
+            if (rememberedBandwidth(intent, cllId) == null) {
+                String bandwidth = getBandwidth(cllId);
+                if (bandwidth != null) {
+                    Condition condition = new Condition();
+                    condition.setConditionId(CommonUtil.getUUid());
+                    condition.setConditionName(cllId);
+                    condition.setConditionValue(bandwidth);
+                    condition.setOperator(OperatorType.EQUALTO);
+                    bandwidths.add(condition);
+                }
+            }
+        }
+        if (!bandwidths.isEmpty()) {
+            Context context = new Context();
+            context.setContextId(CommonUtil.getUUid());
+            context.setContextName(BANDWIDTH_CONTEXT);
+            context.setContextConditions(bandwidths);
+            List<Context> contexts = new ArrayList<>(intent.getIntentContexts());
+            contexts.add(context);
+            intent.setIntentContexts(contexts);
+        }
+    }
+
+    private String rememberedBandwidth(Intent intent, String cllId) {
+        if (intent.getIntentContexts() == null) {
+            return null;
+        }
+        return intent.getIntentContexts().stream()
+                .filter(context -> BANDWIDTH_CONTEXT.equals(context.getContextName()))
+                .flatMap(context -> context.getContextConditions().stream())
+                .filter(condition -> cllId.equals(condition.getConditionName()))
+                .map(Condition::getConditionValue)
+                .findFirst().orElse(null);
     }
 
     @Override

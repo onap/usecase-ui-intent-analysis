@@ -142,7 +142,7 @@ public class CLLBusinessIntentManagementFunctionTest {
     }
 
     @Test
-    public void testDeleteTimesOutWithoutTheExpectedSubIntentEvent() {
+    public void testDeleteDiagnosesMissingChildWithoutTheExpectedSubIntentEvent() {
         intentGoalBean.setIntentGoalType(IntentGoalType.DELETE);
         Condition childId = new Condition();
         childId.setConditionValue("expected-child");
@@ -164,7 +164,7 @@ public class CLLBusinessIntentManagementFunctionTest {
                 cllBusinessIntentManagementFunction.receiveIntentAsHandler(
                         intent, intentGoalBean, cllBusinessIntentManagementFunction));
 
-        Assert.assertTrue(timeout.getMessage().contains("Timed out"));
+        Assert.assertTrue(timeout.getMessage().contains("expected-child"));
         verify(actuationModule, never()).deleteIntentToDb(any());
     }
 
