@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2023 CMCC, Inc. and others. All rights reserved.
+ * Modifications Copyright (C) 2026 Deutsche Telekom AG. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -69,9 +70,8 @@ public class ComponentNotificationServiceImpl implements ComponentNotificationSe
         log.info("Get objectInstances is {}", objectInstances);
         List<String> expectationIds = objectInstanceMapper.getParentIdByInstance(objectInstances.get(0));
         if (CollectionUtils.isEmpty(expectationIds)) {
-            String msg = "Get expectationId is null from database";
-            log.error(msg);
-            return;
+            String msg = "No expectation found for CLL service instance " + objectInstances.get(0);
+            throw new DataBaseException(msg, ResponseConsts.RET_QUERY_DATA_EMPTY);
         }
         log.info("ExpectationId is {}", expectationIds);
         String intentId = null;
