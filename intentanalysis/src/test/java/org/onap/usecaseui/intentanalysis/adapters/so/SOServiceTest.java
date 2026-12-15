@@ -27,24 +27,16 @@ import java.io.IOException;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
 import org.onap.usecaseui.intentanalysis.adapters.aai.apicall.AAIAPICall;
 import org.onap.usecaseui.intentanalysis.adapters.so.apicall.SOAPICall;
 import org.onap.usecaseui.intentanalysis.adapters.so.impl.SOServiceImpl;
 import org.onap.usecaseui.intentanalysis.bean.models.CCVPNInstance;
 import org.onap.usecaseui.intentanalysis.util.TestCall;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.junit4.SpringRunner;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
 public class SOServiceTest {
 
     private CCVPNInstance ccvpnInstance;
 
-    @Autowired
     private SOServiceImpl soService;
 
     private SOAPICall soapiCall;
@@ -85,25 +77,41 @@ public class SOServiceTest {
 
     @Test
     public void testDeleteIntentInstanceFailed() throws IOException {
-        int result = soService.deleteIntentInstance(anyString());
+        when(soapiCall.deleteIntentInstance("testId")).thenReturn(TestCall.exceptionCall());
+        int result = soService.deleteIntentInstance("cll-testId");
         Assert.assertEquals(0, result);
     }
 
     @Test
     public void testDeleteIntentInstanceSuccess() throws IOException {
-        JSONObject mockedSuccessJSONObject = mock(JSONObject.class);
-        when(soapiCall.deleteIntentInstance(any())).thenReturn(TestCall.successfulCall(mockedSuccessJSONObject));
+        JSONObject response = new JSONObject();
+        response.put("code", 200);
+        when(soapiCall.deleteIntentInstance("testId")).thenReturn(TestCall.successfulCall(response));
 
-        int result = soService.deleteIntentInstance("testId");
+        int result = soService.deleteIntentInstance("cll-testId");
         Assert.assertEquals(1, result);
     }
 
     @Test
-    public void testCreateCCVPNInstanceGetCreateStatusFailed() throws IOException {
-        JSONObject mockedSuccessJSONObject = mock(JSONObject.class);
-        when(soapiCall.createIntentInstance(any())).thenReturn(TestCall.successfulCall(mockedSuccessJSONObject));
-        when(soapiCall.createIntentInstance(any()).execute().body().getString(anyString())).thenReturn("testJobId");
-        when(aaiapiCall.getInstanceInfo(anyString())).thenReturn(TestCall.successfulCall(mockedSuccessJSONObject));
+    public void testDeleteIntentInstanceReturnsFailureOnHttpError() {
+        when(soapiCall.deleteIntentInstance("testId")).thenReturn(TestCall.failedCall(403, "Forbidden"));
+        Assert.assertEquals(0, soService.deleteIntentInstance("cll-testId"));
+    }
+
+    @Test
+    public void testDeleteIntentInstanceReturnsFailureOnApplicationError() {
+        JSONObject result = new JSONObject();
+        result.put("code", 500);
+        when(soapiCall.deleteIntentInstance("testId")).thenReturn(TestCall.successfulCall(result));
+        Assert.assertEquals(0, soService.deleteIntentInstance("cll-testId"));
+    }
+
+    @Test
+    public void testCreateCCVPNInstanceReturnsFailureWhenAaiCheckThrows() throws IOException {
+        JSONObject accepted = new JSONObject();
+        accepted.put("jobId", "testJobId");
+        when(soapiCall.createIntentInstance(any())).thenReturn(TestCall.successfulCall(accepted));
+        when(aaiapiCall.getInstanceInfo(anyString())).thenReturn(TestCall.exceptionCall());
 
         int result = soService.createCCVPNInstance(ccvpnInstance);
         Assert.assertEquals(0, result);
@@ -111,11 +119,15 @@ public class SOServiceTest {
 
     @Test
     public void testCreateCCVPNInstanceSuccess() throws IOException {
-        JSONObject mockedSuccessJSONObject = mock(JSONObject.class);
-        when(soapiCall.createIntentInstance(any())).thenReturn(TestCall.successfulCall(mockedSuccessJSONObject));
-        when(soapiCall.createIntentInstance(any()).execute().body().getString(anyString())).thenReturn("testJobId");
-        when(aaiapiCall.getInstanceInfo(anyString())).thenReturn(TestCall.successfulCall(mockedSuccessJSONObject));
-        when(aaiapiCall.getInstanceInfo(anyString()).execute().body().getString(anyString())).thenReturn("created");
+        JSONObject accepted = new JSONObject();
+        accepted.put("jobId", "testJobId");
+        JSONObject pending = new JSONObject();
+        pending.put("orchestration-status", "pending");
+        JSONObject created = new JSONObject();
+        created.put("orchestration-status", "created");
+        when(soapiCall.createIntentInstance(any())).thenReturn(TestCall.successfulCall(accepted));
+        when(aaiapiCall.getInstanceInfo(anyString()))
+                .thenReturn(TestCall.successfulCall(pending), TestCall.successfulCall(created));
 
         int result = soService.createCCVPNInstance(ccvpnInstance);
         Assert.assertEquals(1, result);

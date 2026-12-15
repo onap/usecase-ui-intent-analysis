@@ -15,13 +15,23 @@
  */
 package org.onap.usecaseui.intentanalysis.bean.models;
 
+import java.util.concurrent.CompletableFuture;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
 
 @Data
 public class IntentGoalBean {
     private Intent intent;
     private IntentGoalType intentGoalType;
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private CompletableFuture<Void> deletionCompletion;
+
+    public boolean isRequireSuccessfulDeletion() {
+        return deletionCompletion != null;
+    }
 
     public IntentGoalBean(Intent intent, IntentGoalType intentGoalType) {
         this.intent = intent;

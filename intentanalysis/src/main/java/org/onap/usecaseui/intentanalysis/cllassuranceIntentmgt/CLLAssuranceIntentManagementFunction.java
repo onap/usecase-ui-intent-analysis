@@ -85,6 +85,9 @@ public class CLLAssuranceIntentManagementFunction extends IntentManagementFuncti
             FutureTask<String> futureTask = new FutureTask<>(assuranceCallable);
             executor.submit(futureTask);
         } catch (Exception ex) {
+            if (intentGoalBean.isRequireSuccessfulDeletion()) {
+                intentGoalBean.getDeletionCompletion().completeExceptionally(ex);
+            }
             log.error("exception is {}", ex.getMessage());
         }
 

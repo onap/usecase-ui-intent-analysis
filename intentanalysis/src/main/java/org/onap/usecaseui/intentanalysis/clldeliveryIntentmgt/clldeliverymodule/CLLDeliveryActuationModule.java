@@ -23,6 +23,8 @@ import org.apache.commons.lang.StringUtils;
 import org.onap.usecaseui.intentanalysis.adapters.so.SOService;
 import org.onap.usecaseui.intentanalysis.bean.models.*;
 import org.onap.usecaseui.intentanalysis.bean.enums.*;
+import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
+import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.ActuationModule;
 import org.onap.usecaseui.intentanalysis.service.ExpectationObjectService;
@@ -31,6 +33,7 @@ import org.onap.usecaseui.intentanalysis.service.FulfillmentInfoService;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
 import org.onap.usecaseui.intentanalysis.util.HttpUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
@@ -47,6 +50,9 @@ public class CLLDeliveryActuationModule extends ActuationModule {
     public final static String NLP_HOST = "http://uui-nlp";
     public final static String NLP_ONLINE_URL_BASE = NLP_HOST + ":33011";
     public final static String PREDICT_URL = NLP_ONLINE_URL_BASE + "/api/online/predict";
+
+    @Value("${rest.nlp.predict-url:" + PREDICT_URL + "}")
+    private String predictUrl = PREDICT_URL;
 
     @Autowired
     private SOService soService;
@@ -100,9 +106,13 @@ public class CLLDeliveryActuationModule extends ActuationModule {
                 expectation.getExpectationObject().setObjectInstance(objectInstance);
                 expectationObjectService.updateExpectationObject(expectationObject, expectation.getExpectationId());
             });
-        } else if (StringUtils.equalsIgnoreCase("delete", intentGoalBean.getIntentGoalType().name())) {
-            List<String> objectInstance = deliveryExpectation.getExpectationObject().getObjectInstance();
-            objectInstance.forEach(instanceId->soService.deleteIntentInstance(instanceId));
+        } else if (IntentGoalType.DELETE == intentGoalBean.getIntentGoalType()) {
+            List<String> objectInstances = deliveryExpectation.getExpectationObject().getObjectInstance();
+            for (String instanceId : objectInstances) {
+                if (soService.deleteIntentInstance(instanceId) != 1 && intentGoalBean.isRequireSuccessfulDeletion()) {
+                    throw new CommonException("SO could not delete " + instanceId, ResponseConsts.RESPONSE_ERROR);
+                }
+            }
         } else {
             List<String> objectInstance = deliveryExpectation.getExpectationObject().getObjectInstance();
             objectInstance.forEach(instanceId->soService.deleteIntentInstance(instanceId));
@@ -147,7 +157,7 @@ public class CLLDeliveryActuationModule extends ActuationModule {
         String bodyStr = "{\"title\": \"predict\", \"text\": \"" + text
                 + "\", \"questions\":" + new JSONArray().toJSONString(Arrays.asList(questions)) + "}";
         HashMap<String, String> headers = new HashMap<>();
-        String result = HttpUtil.sendPostRequestByJson(PREDICT_URL, headers, bodyStr);
+        String result = HttpUtil.sendPostRequestByJson(predictUrl, headers, bodyStr);
         if("failed".equals(result)){
             return value;
         }

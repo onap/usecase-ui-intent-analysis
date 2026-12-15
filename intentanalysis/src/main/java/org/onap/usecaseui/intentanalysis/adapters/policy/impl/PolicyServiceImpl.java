@@ -16,17 +16,19 @@
 
 package org.onap.usecaseui.intentanalysis.adapters.policy.impl;
 
-import java.io.File;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
+import static java.net.HttpURLConnection.HTTP_BAD_REQUEST;
+import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
 
-import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONException;
+import com.alibaba.fastjson2.JSONPath;
 import com.alibaba.fastjson2.JSONObject;
+import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import okhttp3.MediaType;
 import okhttp3.RequestBody;
 import okhttp3.ResponseBody;
-import org.apache.commons.io.FileUtils;
 import org.apache.ibatis.io.Resources;
 import org.onap.usecaseui.intentanalysis.adapters.policy.PolicyService;
 import org.onap.usecaseui.intentanalysis.adapters.policy.apicall.PolicyAPICall;
@@ -35,6 +37,7 @@ import org.onap.usecaseui.intentanalysis.util.RestfulServices;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import retrofit2.Response;
 
@@ -45,7 +48,8 @@ public class PolicyServiceImpl implements PolicyService {
 
     private PolicyAPICall policyAPICall;
 
-    private static StringBuilder policyVersion = new StringBuilder("0.0.0") ;
+    @Value("${rest.msb.base-url:}")
+    private String msbBaseUrl;
 
     @Autowired
     PolicyAuthConfig policyAuthConfig;
@@ -53,7 +57,7 @@ public class PolicyServiceImpl implements PolicyService {
     public PolicyAPICall getPolicyAPICall() {
         if (null == policyAPICall) {
             this.policyAPICall = RestfulServices.create(PolicyAPICall.class, policyAuthConfig.getUserName(),
-                    policyAuthConfig.getPassword());
+                    policyAuthConfig.getPassword(), msbBaseUrl);
         }
         return this.policyAPICall;
     }
@@ -66,10 +70,9 @@ public class PolicyServiceImpl implements PolicyService {
     public boolean createAndDeployModifyCLLPolicy() {
         try {
             //Create policy
-            File policyFile = Resources.getResourceAsFile("intentPolicy/modifycll.json");
-            String policyBody = FileUtils.readFileToString(policyFile, StandardCharsets.UTF_8);
+            String policyBody = readPolicyTemplate("modifycll.json");
             logger.info(String.format("Create policy, request body: %s", policyBody));
-            RequestBody policyReq = RequestBody.create(MediaType.parse("application/json"), policyBody.toString());
+            RequestBody policyReq = RequestBody.create(MediaType.parse("application/json"), policyBody);
             Response<ResponseBody> policyResponse = getPolicyAPICall().createPolicy(ModifyCLLPolicyConstants.policyType,
                     ModifyCLLPolicyConstants.policyTypeVersion, policyReq).execute();
             logger.info(String.format("Create policy result, code: %d body: %s", policyResponse.code(),
@@ -80,11 +83,10 @@ public class PolicyServiceImpl implements PolicyService {
             }
 
             //Deploy policy
-            File deployPolicyFile = Resources.getResourceAsFile("intentPolicy/deploy_modifycll.json");
-            String deployPolicyBody = FileUtils.readFileToString(deployPolicyFile, StandardCharsets.UTF_8);
+            String deployPolicyBody = readPolicyTemplate("deploy_modifycll.json");
             logger.info(String.format("Deploy policy, request body: %s", deployPolicyBody));
             RequestBody deployPolicyReq = RequestBody.create(MediaType.parse("application/json"),
-                    deployPolicyBody.toString());
+                    deployPolicyBody);
             Response<ResponseBody> deployPolicyResponse = getPolicyAPICall().deployPolicy(deployPolicyReq).execute();
             logger.info(String.format("Deploy policy result, code: %d body: %s", deployPolicyResponse.code(),
                     getResponseBodyStr(deployPolicyResponse)));
@@ -107,149 +109,125 @@ public class PolicyServiceImpl implements PolicyService {
                 ModifyCLLPolicyConstants.policyVersion);
     }
 
+    /** Updates the shared slice monitoring policy using the current version from Policy. */
     @Override
-    public boolean updateIntentConfigPolicy(String cllId, String originalBW, String closedLoopStatus) {
-        //the policy engine does not support update now. so we need to remove and recreate the policy now.
-        logger.info(String.format(
-                "Start to update the intent configuration policy, cllId: %s, originalBW： %s, closedLooopStatus：%b", cllId,
-                originalBW, closedLoopStatus));
-        //remove the configuration policy first
-        boolean res = undeployAndRemovePolicyIfExist(IntentConfigPolicyConstants.policyType,
-                IntentConfigPolicyConstants.policyTypeVersion, IntentConfigPolicyConstants.policyName,
-                IntentConfigPolicyConstants.policyVersion);
-        if (!res) {
-            logger.warn("Undeploy and remove the intent configuration policy failed.");
-        }
-        res = createAndDeployIntentConfigPolicy(cllId, originalBW, closedLoopStatus);
-        if (!res) {
-            logger.error("Create and deploy the intent configuration policy failed.");
-        }
-        logger.info(String.format("update intent configuration finished, result: %b", res));
-        return res;
-    }
-
-    /**
-     * Create and deploy the configuration policy
-     *
-     * @param cllId
-     * @param originalBW
-     * @param closedLoopStatus
-     * @return
-     */
-    public boolean createAndDeployIntentConfigPolicy(String cllId, String originalBW, String closedLoopStatus) {
+    public synchronized boolean updateIntentConfigPolicy(String cllId, String originalBW, String closedLoopStatus) {
         try {
-            //Create policy type
-            File policyTypeFile = Resources.getResourceAsFile("intentPolicy/intent_configs_policy_type.json");
-            String policyTypeBody = FileUtils.readFileToString(policyTypeFile, StandardCharsets.UTF_8);
-            logger.info(String.format("Create policy type, request body: %s", policyTypeBody));
-            RequestBody policyTypeReq = RequestBody.create(MediaType.parse("application/json"),
-                    policyTypeBody.toString());
-            Response<ResponseBody> response = getPolicyAPICall().createPolicyType(policyTypeReq).execute();
-            logger.info(String.format("Create policy type result, code: %d body: %s", response.code(),
-                    getResponseBodyStr(response)));
-            if (!response.isSuccessful()) {
-                logger.error("Create intent configuration policy type failed.");
-                return false;
-            }
-            //Create policy
-            File policyFile = Resources.getResourceAsFile("intentPolicy/intent_configs_policy.json");
-            String policyBodyTemplate = FileUtils.readFileToString(policyFile, StandardCharsets.UTF_8);
-            String policyBody = policyBodyTemplate.replace("${CLL_ID}", cllId)
-                    .replace("${CLOSED_LOOP_STATUS}", closedLoopStatus)
-                    .replace("${ORIGINAL_BW}", originalBW);
-            String policyJsonBody = updatePolicyVersion(policyBody);
-            logger.info(String.format("Create policy, request body: %s", policyJsonBody));
-            RequestBody policyReq = RequestBody.create(MediaType.parse("application/json"), policyJsonBody);
-            Response<ResponseBody> policyResponse = getPolicyAPICall().createPolicy(
-                            IntentConfigPolicyConstants.policyType, policyVersion.toString(), policyReq)
-                    .execute();
-            logger.info(String.format("Create policy result, code: %d body: %s", policyResponse.code(),
-                    getResponseBodyStr(policyResponse)));
-            if (!policyResponse.isSuccessful()) {
-                logger.error("Create intent configuration policy failed.");
+            RequestBody typeBody = RequestBody.create(MediaType.parse("application/json"),
+                    readPolicyTemplate("intent_configs_policy_type.json"));
+            Response<ResponseBody> type = getPolicyAPICall().createPolicyType(typeBody).execute();
+            logger.info("Create intent configuration policy type, code: {} body: {}", type.code(),
+                    getResponseBodyStr(type));
+            if (!type.isSuccessful()) {
                 return false;
             }
 
-            //Deploy policy
-            File deployPolicyFile = Resources.getResourceAsFile("intentPolicy/deploy_intent_configs.json");
-            String deployPolicyBody = FileUtils.readFileToString(deployPolicyFile, StandardCharsets.UTF_8);
-            logger.info(String.format("Deploy policy, request body: %s", deployPolicyBody));
-            RequestBody deployPolicyReq = RequestBody.create(MediaType.parse("application/json"),
-                    deployPolicyBody.toString());
-            Response<ResponseBody> deployPolicyResponse = getPolicyAPICall().deployPolicy(deployPolicyReq).execute();
-            logger.info(String.format("Deploy policy result, code: %d body: %s", deployPolicyResponse.code(),
-                    getResponseBodyStr(deployPolicyResponse)));
-            if (!deployPolicyResponse.isSuccessful()) {
-                logger.error("Deploy intent configuration policy failed.");
+            String policyName = IntentConfigPolicyConstants.policyName;
+            String policyType = IntentConfigPolicyConstants.policyType;
+            String policyTypeVersion = IntentConfigPolicyConstants.policyTypeVersion;
+            Response<ResponseBody> current = getPolicyAPICall()
+                    .getPolicy(policyType, policyTypeVersion, policyName, "latest").execute();
+            String currentBody = getResponseBodyStr(current);
+            String version = IntentConfigPolicyConstants.policyVersion;
+            if (current.isSuccessful()) {
+                Object latestVersion = JSONPath.extract(currentBody,
+                        "$.topology_template.policies[0]['" + policyName + "'].version");
+                if (!(latestVersion instanceof String previous) || !previous.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) {
+                    logger.error("Invalid version in latest intent configuration policy: {}", latestVersion);
+                    return false;
+                }
+                if (!undeployAndRemovePolicy(policyName, previous)) {
+                    return false;
+                }
+                int patchStart = previous.lastIndexOf('.') + 1;
+                version = previous.substring(0, patchStart)
+                        + new BigInteger(previous.substring(patchStart)).add(BigInteger.ONE);
+            } else if (current.code() != HTTP_NOT_FOUND) {
+                logger.error("Read latest intent configuration policy failed, code: {} body: {}",
+                        current.code(), currentBody);
                 return false;
             }
 
-        } catch (IOException e) {
-            logger.error("Exception in create and deploy intent config policy.", e);
+            JSONObject policyBody = JSONObject.parseObject(readPolicyTemplate("intent_configs_policy.json"));
+            JSONObject policy = policyBody.getJSONObject("topology_template").getJSONArray("policies")
+                    .getJSONObject(0).getJSONObject(policyName);
+            policy.put("version", version);
+            policy.getJSONObject("metadata").put("policy-version", version);
+            JSONObject properties = policy.getJSONObject("properties");
+            properties.put("cllId", cllId);
+            properties.put("originalBw", originalBW);
+            properties.put("closedLoopStatus", closedLoopStatus);
+            RequestBody policyReq = RequestBody.create(MediaType.parse("application/json"), policyBody.toString());
+            Response<ResponseBody> created = getPolicyAPICall()
+                    .createPolicy(policyType, policyTypeVersion, policyReq).execute();
+            logger.info("Create intent configuration policy, code: {} body: {}", created.code(),
+                    getResponseBodyStr(created));
+            if (!created.isSuccessful()) {
+                return false;
+            }
+
+            JSONObject deployment = JSONObject.parseObject(readPolicyTemplate("deploy_intent_configs.json"));
+            deployment.getJSONArray("policies").getJSONObject(0).put("policy-version", version);
+            RequestBody deployReq = RequestBody.create(MediaType.parse("application/json"), deployment.toString());
+            Response<ResponseBody> deployed = getPolicyAPICall().deployPolicy(deployReq).execute();
+            logger.info("Deploy intent configuration policy, code: {} body: {}", deployed.code(),
+                    getResponseBodyStr(deployed));
+            return deployed.isSuccessful();
+        } catch (IOException | JSONException e) {
+            logger.error("Exception in update intent configuration policy.", e);
             return false;
         }
-        return true;
     }
 
-    /**
-     * undeploy and remove the configuration policy
-     *
-     * @return
-     */
     private boolean undeployAndRemovePolicyIfExist(String policyType, String policyTypeVersion, String policyName,
                                                    String policyVersion) {
         try {
-            //check if the policy exists
             Response<ResponseBody> response = getPolicyAPICall().getPolicy(policyType, policyTypeVersion, policyName,
                     policyVersion).execute();
-            logger.info(String.format("The policy query result, code: %d body: %s", response.code(),
-                    getResponseBodyStr(response)));
-            // remove the policy if exists.
-            if (response.isSuccessful()) {
-                logger.info("The policy exists, start to undeploy.");
-                Response<ResponseBody> undeployResponse = getPolicyAPICall().undeployPolicy(policyName).execute();
-                logger.info(String.format("Undeploy policy result. code: %d body: %s", undeployResponse.code(),
-                        getResponseBodyStr(undeployResponse)));
-                logger.info("Start to remove the policy.");
-                Response<ResponseBody> removeResponse = getPolicyAPICall().removePolicy(policyName, policyVersion)
-                        .execute();
-                logger.info(String.format("Remove policy result. code: %d body: %s", removeResponse.code(),
-                        getResponseBodyStr(removeResponse)));
+            logger.info("Query policy, code: {} body: {}", response.code(), getResponseBodyStr(response));
+            if (response.code() == HTTP_NOT_FOUND) {
                 return true;
             }
-            return true;
-
+            return response.isSuccessful() && undeployAndRemovePolicy(policyName, policyVersion);
         } catch (IOException e) {
-            logger.error("Exception in undeploy and remove policy", e);
+            logger.error("Exception in undeploy and remove policy.", e);
             return false;
         }
+    }
 
+    private boolean undeployAndRemovePolicy(String policyName, String policyVersion) throws IOException {
+        Response<ResponseBody> undeployed = getPolicyAPICall().undeployPolicy(policyName, policyVersion).execute();
+        String body = getResponseBodyStr(undeployed);
+        logger.info("Undeploy policy, code: {} body: {}", undeployed.code(), body);
+        if (!undeployed.isSuccessful() && undeployed.code() != HTTP_NOT_FOUND
+                && !isAlreadyUndeployed(undeployed.code(), body, policyName, policyVersion)) {
+            return false;
+        }
+        Response<ResponseBody> removed = getPolicyAPICall().removePolicy(policyName, policyVersion).execute();
+        logger.info("Remove policy, code: {} body: {}", removed.code(), getResponseBodyStr(removed));
+        return removed.isSuccessful() || removed.code() == HTTP_NOT_FOUND;
+    }
+
+    private static boolean isAlreadyUndeployed(int status, String body, String policyName, String version) {
+        if (status != HTTP_BAD_REQUEST || body == null) {
+            return false;
+        }
+        try {
+            String expected = "policy does not appear in any PDP group: " + policyName + " " + version;
+            return expected.equals(JSONPath.extract(body, "$.errorDetails"));
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    private static String readPolicyTemplate(String name) throws IOException {
+        try (InputStream input = Resources.getResourceAsStream("intentPolicy/" + name)) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private String getResponseBodyStr(Response<ResponseBody> response) throws IOException {
-        if (response.body() != null) {
-            return response.body().string();
-        }
-        return null;
-    }
-
-    private String updatePolicyVersion(String policyBody) {
-        JSONObject policyJsonBody = JSONObject.parseObject(policyBody);
-        if (policyVersion.charAt(0) == '0') {
-            policyVersion.setCharAt(0, (char)(policyVersion.charAt(0) + 1));
-        }
-        else {
-            policyVersion.setCharAt(4, (char)(policyVersion.charAt(4) + 1));
-        }
-        JSONObject topologyTemplateObject = policyJsonBody.getJSONObject("topology_template");
-        JSONArray policiesArray = topologyTemplateObject.getJSONArray("policies");
-        JSONObject configObject = policiesArray.getJSONObject(0);
-        JSONObject versionObject = configObject.getJSONObject("onap.dcae.slicems.config");
-        versionObject.put("version", policyVersion.toString());
-        configObject.put("onap.dcae.slicems.config", versionObject);
-        policiesArray.set(0, configObject);
-        topologyTemplateObject.put("policies", policiesArray);
-        policyJsonBody.put("topology_template", topologyTemplateObject);
-        return policyJsonBody.toString();
+        ResponseBody body = response.isSuccessful() ? response.body() : response.errorBody();
+        return body == null ? null : body.string();
     }
 }

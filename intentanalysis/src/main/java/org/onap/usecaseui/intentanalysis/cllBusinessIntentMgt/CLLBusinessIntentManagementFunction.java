@@ -15,16 +15,27 @@
  */
 package org.onap.usecaseui.intentanalysis.cllBusinessIntentMgt;
 
+import jakarta.annotation.Resource;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 import lombok.Data;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang.StringUtils;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
-import org.onap.usecaseui.intentanalysis.bean.models.Context;
+import org.onap.usecaseui.intentanalysis.bean.models.Condition;
 import org.onap.usecaseui.intentanalysis.bean.models.FulfillmentInfo;
 import org.onap.usecaseui.intentanalysis.bean.models.Intent;
 import org.onap.usecaseui.intentanalysis.bean.models.IntentEventRecord;
 import org.onap.usecaseui.intentanalysis.bean.models.IntentGoalBean;
+import org.onap.usecaseui.intentanalysis.cllassuranceIntentmgt.CLLAssuranceIntentManagementFunction;
+import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
 import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.formatintentinputMgt.FormatIntentInputManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
@@ -37,21 +48,17 @@ import org.onap.usecaseui.intentanalysis.intentBaseService.intentinterfaceservic
 import org.onap.usecaseui.intentanalysis.service.ContextService;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
-
-import jakarta.annotation.Resource;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Data
 @Component("CLLBusinessIntentManagementFunction")
 public class CLLBusinessIntentManagementFunction extends IntentManagementFunction {
+
+    private static final long DELETE_POLL_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
 
     @Resource(name = "CLLBusinessActuationModule")
     public void setActuationModule(ActuationModule actuationModule) {
@@ -81,6 +88,9 @@ public class CLLBusinessIntentManagementFunction extends IntentManagementFunctio
     @Autowired
     IntentEventRecordService intentEventRecordService;
 
+    @Value("${intent.delete.timeout-ms:300000}")
+    private long deleteTimeoutMillis;
+
     @Autowired
     private FormatIntentInputManagementFunction formatIntentInputManagementFunction;
 
@@ -89,16 +99,19 @@ public class CLLBusinessIntentManagementFunction extends IntentManagementFunctio
 
     @Override
     public void receiveIntentAsOwner(IntentGoalBean intentGoalBean) {
-        IntentGoalBean originIntentGoalBean = detection(intentGoalBean);
-        LinkedHashMap<IntentGoalBean, IntentManagementFunction> linkedMap = investigation(originIntentGoalBean);
-        implementIntent(intentGoalBean.getIntent(), linkedMap);
+        if (intentGoalBean.getIntentGoalType() == IntentGoalType.DELETE) {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deleteTimeoutMillis);
+            deleteSubIntents(intentGoalBean, deadline);
+        } else {
+            IntentGoalBean originIntentGoalBean = detection(intentGoalBean);
+            implementIntent(intentGoalBean.getIntent(), investigation(originIntentGoalBean));
+        }
     }
 
     @Override
     public void receiveIntentAsHandler(Intent originalIntent, IntentGoalBean intentGoalBean, IntentManagementFunction handler) {
         ActuationModule actuationModule = handler.getActuationModule();
         IntentGoalType type = intentGoalBean.getIntentGoalType();
-        //before dataBase operate
         handler.receiveIntentAsOwner(intentGoalBean);
 
         if (type == IntentGoalType.CREATE) {
@@ -106,22 +119,94 @@ public class CLLBusinessIntentManagementFunction extends IntentManagementFunctio
         } else if (type == IntentGoalType.UPDATE) {
             actuationModule.updateIntentToDb(intentGoalBean.getIntent());
         } else if (type == IntentGoalType.DELETE) {
-            //before delete cllBusinessIntent check subintent deleted
-            boolean deleteFinished = false;
-            Intent cllIntent = intentGoalBean.getIntent();
-            //subIntent size and delete Intent size
-            List<Context> list = cllIntent.getIntentContexts().stream().filter(x ->
-                    StringUtils.equals(x.getContextName(), "subIntent info")).collect(Collectors.toList());
-            int subIntentSize = list.get(0).getContextConditions().size();
-            while (!deleteFinished) {
-                List<IntentEventRecord> deleteList = intentEventRecordService.getRecordByPid(cllIntent.getIntentId(),
-                        IntentGoalType.DELETE.name());
-                if (subIntentSize <= deleteList.size()) {
-                    deleteFinished = true;
-                }
-            }
             actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
         }
+    }
+
+    private void deleteSubIntents(IntentGoalBean goal, long deadline) {
+        Intent intent = goal.getIntent();
+        Map<IntentGoalBean, IntentManagementFunction> children = investigation(detection(goal));
+        Set<String> pendingIds = intent.getIntentContexts().stream()
+                .filter(context -> StringUtils.equals(context.getContextName(), "subIntent info"))
+                .flatMap(context -> context.getContextConditions().stream())
+                .map(Condition::getConditionValue)
+                .collect(Collectors.toSet());
+
+        // Assurance reads the delivery bandwidth to disable the policy.
+        deleteChildren(intent, children, true, deadline, pendingIds);
+        deleteChildren(intent, children, false, deadline, pendingIds);
+        awaitRecordedDeletions(intent.getIntentId(), pendingIds, deadline);
+    }
+
+    private void deleteChildren(Intent intent, Map<IntentGoalBean, IntentManagementFunction> children,
+            boolean assurance, long deadline, Set<String> pendingIds) {
+        Map<String, CompletableFuture<Void>> completions = new LinkedHashMap<>();
+        for (Map.Entry<IntentGoalBean, IntentManagementFunction> child : children.entrySet()) {
+            if ((child.getValue() instanceof CLLAssuranceIntentManagementFunction) == assurance) {
+                timeRemaining(intent.getIntentId(), deadline);
+                IntentGoalBean childGoal = child.getKey();
+                String childId = childGoal.getIntent().getIntentId();
+                CompletableFuture<Void> completion = new CompletableFuture<>();
+                childGoal.setDeletionCompletion(completion);
+                if (!intentInterfaceService.deleteInterface(intent, childGoal, child.getValue())) {
+                    throw new CommonException("Sub-intent rejected deletion: " + childId, ResponseConsts.RESPONSE_ERROR);
+                }
+                completions.put(childId, completion);
+            }
+        }
+
+        for (Map.Entry<String, CompletableFuture<Void>> child : completions.entrySet()) {
+            try {
+                child.getValue().get(timeRemaining(intent.getIntentId(), deadline), TimeUnit.NANOSECONDS);
+                pendingIds.remove(child.getKey());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw interruptedDeletion(intent.getIntentId());
+            } catch (TimeoutException e) {
+                throw timedOutDeletion(intent.getIntentId());
+            } catch (ExecutionException e) {
+                log.error("Sub-intent deletion failed for {}", child.getKey(), e.getCause());
+                throw new CommonException("Could not delete sub-intent " + child.getKey(), ResponseConsts.RESPONSE_ERROR);
+            }
+        }
+    }
+
+    private void awaitRecordedDeletions(String intentId, Set<String> pendingIds, long deadline) {
+        while (!pendingIds.isEmpty()) {
+            timeRemaining(intentId, deadline);
+            for (IntentEventRecord record : intentEventRecordService.getRecordByPid(
+                    intentId, IntentGoalType.DELETE.name())) {
+                if ("success".equals(record.getIntentStatus())) {
+                    pendingIds.remove(record.getIntentId());
+                }
+            }
+            if (!pendingIds.isEmpty()) {
+                try {
+                    TimeUnit.NANOSECONDS.sleep(Math.min(timeRemaining(intentId, deadline), DELETE_POLL_INTERVAL_NANOS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw interruptedDeletion(intentId);
+                }
+            }
+        }
+    }
+
+    private long timeRemaining(String intentId, long deadline) {
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
+            throw timedOutDeletion(intentId);
+        }
+        return remaining;
+    }
+
+    private CommonException timedOutDeletion(String intentId) {
+        return new CommonException("Timed out waiting for sub-intents of " + intentId + " to be deleted",
+                ResponseConsts.RESPONSE_ERROR);
+    }
+
+    private CommonException interruptedDeletion(String intentId) {
+        return new CommonException("Interrupted while waiting for sub-intents of " + intentId + " to be deleted",
+                ResponseConsts.RESPONSE_ERROR);
     }
 
     @Override

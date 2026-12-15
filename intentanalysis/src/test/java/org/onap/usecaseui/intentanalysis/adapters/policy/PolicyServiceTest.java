@@ -25,19 +25,12 @@ import okhttp3.MediaType;
 import okhttp3.ResponseBody;
 import org.junit.Assert;
 import org.junit.Test;
-import org.junit.runner.RunWith;
 import org.onap.usecaseui.intentanalysis.adapters.policy.apicall.PolicyAPICall;
 import org.onap.usecaseui.intentanalysis.adapters.policy.impl.PolicyServiceImpl;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
 import org.onap.usecaseui.intentanalysis.util.TestCall;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.junit4.SpringRunner;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
 public class PolicyServiceTest {
 
     private static final int CREATE_POLICY_TYPE_FAILED = 0x01;
@@ -54,8 +47,7 @@ public class PolicyServiceTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PolicyServiceTest.class);
 
-    @Autowired
-    private PolicyServiceImpl policyService;
+    private final PolicyServiceImpl policyService = new PolicyServiceImpl();
 
     private PolicyAPICall policyAPICall;
 
@@ -130,6 +122,28 @@ public class PolicyServiceTest {
         Assert.assertFalse(result);
     }
 
+    @Test
+    public void replacesPolicyWhichHasAlreadyBeenUndeployed() throws IOException {
+        mockUpPolicyApiCall(0);
+        when(policyAPICall.undeployPolicy("onap.dcae.slicems.config", "1.0.0"))
+                .thenReturn(TestCall.failedCall(400, """
+                        {"errorDetails":"policy does not appear in any PDP group: onap.dcae.slicems.config 1.0.0"}
+                        """));
+
+        Assert.assertTrue(policyService.updateIntentConfigPolicy("testCLLID", "1000", "true"));
+    }
+
+    @Test
+    public void stopsReplacementOnOtherPapBadRequests() throws IOException {
+        mockUpPolicyApiCall(0);
+        when(policyAPICall.undeployPolicy("onap.dcae.slicems.config", "1.0.0"))
+                .thenReturn(TestCall.failedCall(400, """
+                        {"errorDetails":"Invalid version"}
+                        """));
+
+        Assert.assertFalse(policyService.updateIntentConfigPolicy("testCLLID", "1000", "true"));
+    }
+
     private void mockUpPolicyApiCall(int failedFlag) {
         policyAPICall = mock(PolicyAPICall.class);
         policyService.setPolicyAPICall(policyAPICall);
@@ -155,9 +169,11 @@ public class PolicyServiceTest {
         }
 
         if ((UNDEPLOY_POLICY_FAILED & failedFlag) > 0) {
-            when(policyAPICall.undeployPolicy(anyString())).thenReturn(TestCall.failedCall("Undeploy policy failed"));
+            when(policyAPICall.undeployPolicy(anyString(), anyString()))
+                    .thenReturn(TestCall.failedCall("Undeploy policy failed"));
         } else {
-            when(policyAPICall.undeployPolicy(anyString())).thenReturn(TestCall.successfulCall(mockedSuccessResponse));
+            when(policyAPICall.undeployPolicy(anyString(), anyString()))
+                    .thenReturn(TestCall.successfulCall(mockedSuccessResponse));
         }
 
         if ((DELETE_POLICY_FAILED & failedFlag) > 0) {
@@ -170,10 +186,12 @@ public class PolicyServiceTest {
 
         if ((QUERY_POLICY_NOT_EXIST & failedFlag) > 0) {
             when(policyAPICall.getPolicy(anyString(), anyString(), anyString(), anyString())).thenReturn(
-                TestCall.failedCall("Get policy failed"));
+                TestCall.failedCall(404, "Policy not found"));
         } else {
-            when(policyAPICall.getPolicy(anyString(), anyString(), anyString(), anyString())).thenReturn(
-                TestCall.successfulCall(mockedSuccessResponse));
+            when(policyAPICall.getPolicy(anyString(), anyString(), anyString(), anyString())).thenAnswer(
+                invocation -> TestCall.successfulCall(ResponseBody.create(MediaType.parse("application/json"), """
+                        {"topology_template":{"policies":[{"onap.dcae.slicems.config":{"version":"1.0.0"}}]}}
+                        """)));
         }
     }
 }

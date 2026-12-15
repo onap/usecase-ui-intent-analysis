@@ -39,9 +39,9 @@ public interface PolicyAPICall {
         "Accept: application/json",
         "Content-Type: application/json"
     })
-    @POST("/policy/api/v1/policytypes/{policyType}/versions/{policyVersion}/policies")
+    @POST("/policy/api/v1/policytypes/{policyType}/versions/{policyTypeVersion}/policies")
     Call<ResponseBody> createPolicy(@Path("policyType") String policyType,
-        @Path("policyVersion") String policyVersion, @Body RequestBody body);
+        @Path("policyTypeVersion") String policyTypeVersion, @Body RequestBody body);
 
     @Headers({
         "Accept: application/json",
@@ -54,8 +54,9 @@ public interface PolicyAPICall {
         "Accept: application/json",
         "Content-Type: application/json"
     })
-    @DELETE("/policy/pap/v1/pdps/policies/{policyName}")
-    Call<ResponseBody> undeployPolicy(@Path("policyName") String policyName);
+    @DELETE("/policy/pap/v1/pdps/policies/{policyName}/versions/{policyVersion}")
+    Call<ResponseBody> undeployPolicy(@Path("policyName") String policyName,
+        @Path("policyVersion") String policyVersion);
 
     @Headers({
         "Accept: application/json",

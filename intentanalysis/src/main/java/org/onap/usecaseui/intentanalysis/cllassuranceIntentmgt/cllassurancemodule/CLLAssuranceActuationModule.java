@@ -21,6 +21,8 @@ import org.onap.usecaseui.intentanalysis.adapters.policy.PolicyService;
 import org.onap.usecaseui.intentanalysis.bean.enums.ExpectationType;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
 import org.onap.usecaseui.intentanalysis.bean.models.*;
+import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
+import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.ActuationModule;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
@@ -55,8 +57,12 @@ public class CLLAssuranceActuationModule extends ActuationModule {
                 policyService.updateIntentConfigPolicy(cllId, bandwidth, "true");
             } else if (StringUtils.equalsIgnoreCase("update", intentGoalType.name())) {
                 policyService.updateIntentConfigPolicy(cllId, bandwidth, "false");
-            } else if (StringUtils.equalsIgnoreCase("delete", intentGoalType.name())) {
-                policyService.updateIntentConfigPolicy(cllId, bandwidth, "false");
+            } else if (IntentGoalType.DELETE == intentGoalType) {
+                boolean disabled = policyService.updateIntentConfigPolicy(cllId, bandwidth, "false");
+                if (!disabled && intentGoalBean.isRequireSuccessfulDeletion()) {
+                    throw new CommonException("Policy could not disable assurance for " + cllId,
+                            ResponseConsts.RESPONSE_ERROR);
+                }
             }
         });
     }

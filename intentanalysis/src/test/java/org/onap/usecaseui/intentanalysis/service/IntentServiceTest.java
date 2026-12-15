@@ -14,6 +14,7 @@
 
 package org.onap.usecaseui.intentanalysis.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,15 +32,14 @@ import org.onap.usecaseui.intentanalysis.bean.models.Context;
 import org.onap.usecaseui.intentanalysis.bean.models.Expectation;
 import org.onap.usecaseui.intentanalysis.bean.models.ExpectationTarget;
 import org.onap.usecaseui.intentanalysis.bean.models.ExpectationObject;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
+import org.onap.usecaseui.intentanalysis.PersistenceTest;
 import org.onap.usecaseui.intentanalysis.util.SpringContextUtil;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.junit4.AbstractJUnit4SpringContextTests;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.util.CollectionUtils;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
+@PersistenceTest
 @RunWith(SpringRunner.class)
 public class IntentServiceTest extends AbstractJUnit4SpringContextTests {
 
@@ -51,6 +51,9 @@ public class IntentServiceTest extends AbstractJUnit4SpringContextTests {
 
     @Autowired
     private IntentService intentService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @Before
     public void setUp() {
@@ -124,7 +127,8 @@ public class IntentServiceTest extends AbstractJUnit4SpringContextTests {
 
     @Test
     public void testUpdateIntentSuccess() {
-        Intent intent = intentService.getIntent(TEST_INTENT_ID_1);
+        // A PUT supplies a separate object from the entities MyBatis caches in this test transaction.
+        Intent intent = objectMapper.convertValue(intentService.getIntent(TEST_INTENT_ID_1), Intent.class);
         intent.setIntentName("new intent name");
         List<Context> contextList = intent.getIntentContexts();
         Context intentContext = contextList.get(0);
@@ -134,8 +138,10 @@ public class IntentServiceTest extends AbstractJUnit4SpringContextTests {
         FulfillmentInfo intentFulfillmentInfo = intent.getIntentFulfillmentInfo();
         intentFulfillmentInfo.setNotFulfilledReason("new reason");
         intent.setIntentFulfillmentInfo(intentFulfillmentInfo);
-        List<Expectation> expectationList = intent.getIntentExpectations();
-        Expectation expectation = expectationList.get(0);
+        Expectation expectation = intent.getIntentExpectations().stream()
+                .filter(item -> "expectationId1".equals(item.getExpectationId()))
+                .findFirst()
+                .orElseThrow();
         expectation.setExpectationName("new expectation name");
         ExpectationObject expectationObject = expectation.getExpectationObject();
         expectationObject.setObjectInstance(Collections.singletonList("new object instance"));
@@ -151,11 +157,12 @@ public class IntentServiceTest extends AbstractJUnit4SpringContextTests {
         expectationTargetList.remove(2);
         expectationTargetList.set(0, expectationTarget);
         expectation.setExpectationTargets(expectationTargetList);
-        expectationList.set(0, expectation);
-        intent.setIntentExpectations(expectationList);
+        intent.setIntentExpectations(Collections.singletonList(expectation));
 
         Intent updatedIntent = intentService.updateIntent(intent);
         Assert.assertEquals("new intent name", updatedIntent.getIntentName());
+        Assert.assertEquals(1, updatedIntent.getIntentExpectations().size());
+        Assert.assertEquals("new expectation name", updatedIntent.getIntentExpectations().get(0).getExpectationName());
 
     }
 

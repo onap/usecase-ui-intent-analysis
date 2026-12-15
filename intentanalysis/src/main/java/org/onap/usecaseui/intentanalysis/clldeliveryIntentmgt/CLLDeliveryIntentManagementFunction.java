@@ -84,6 +84,9 @@ public class CLLDeliveryIntentManagementFunction extends IntentManagementFunctio
             FutureTask<String> futureTask = new FutureTask<>(deliveryCallable);
             executor.submit(futureTask);
         } catch (Exception ex) {
+            if (intentGoalBean.isRequireSuccessfulDeletion()) {
+                intentGoalBean.getDeletionCompletion().completeExceptionally(ex);
+            }
             log.error("exception is {}", ex.getMessage());
         }
     }

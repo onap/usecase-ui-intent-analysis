@@ -21,21 +21,17 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
-import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.onap.usecaseui.intentanalysis.bean.models.Intent;
-import org.onap.usecaseui.intentanalysis.bean.models.IntentGoalBean;
+import org.onap.usecaseui.intentanalysis.bean.models.ResultHeader;
 import org.onap.usecaseui.intentanalysis.common.ResponseConsts;
 import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.formatintentinputMgt.FormatIntentInputManagementFunction;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.junit4.SpringRunner;
 
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
+@RunWith(MockitoJUnitRunner.class)
 public class IntentControllerTest {
 
     @InjectMocks
@@ -54,8 +50,8 @@ public class IntentControllerTest {
 
     @Test
     public void testGetIntentById() {
-        intentController.getIntentById(anyString());
-        verify(intentService, times(1)).getIntent(anyString());
+        intentController.getIntentById("test-intent");
+        verify(intentService).getIntent("test-intent");
     }
 
     @Test
@@ -71,9 +67,12 @@ public class IntentControllerTest {
     public void testCreateIntentCommonException() {
         Intent intent = new Intent();
         intent.setIntentName("cllBussinessIntent");
-        IntentGoalBean intentGoalBean = new IntentGoalBean(intent, IntentGoalType.CREATE);
-        intentController.createIntent(intent);
-        Assert.assertTrue(true);
+        doThrow(new CommonException("Invalid intent", ResponseConsts.RET_FIND_CORRESPONDING_FAIL))
+                .when(formatIntentInputManagementFunction).receiveIntentAsOwner(any());
+
+        ResultHeader result = intentController.createIntent(intent).getResult_header();
+        Assert.assertEquals(ResponseConsts.RET_FIND_CORRESPONDING_FAIL, result.getResult_code());
+        Assert.assertEquals("Invalid intent", result.getResult_message());
     }
 
     @Test
@@ -81,7 +80,6 @@ public class IntentControllerTest {
         Intent intent = new Intent();
         intent.setIntentId("test");
         intent.setIntentName("cllBussinessIntent");
-        IntentGoalBean intentGoalBean = new IntentGoalBean(intent, IntentGoalType.CREATE);
         intentController.updateIntentById(intent.getIntentId(), intent);
         verify(formatIntentInputManagementFunction, times(1)).receiveIntentAsOwner(any());
     }
@@ -90,39 +88,41 @@ public class IntentControllerTest {
     public void testUpdateIntentByIdCommonException() {
         Intent intent = new Intent();
         intent.setIntentName("cllBussinessIntent");
-        intentController.updateIntentById(any(), any());
-        Assert.assertTrue(true);
+        doThrow(new CommonException("Cannot update intent", ResponseConsts.RET_UPDATE_DATA_FAIL))
+                .when(formatIntentInputManagementFunction).receiveIntentAsOwner(any());
+
+        ResultHeader result = intentController.updateIntentById("test-intent", intent).getResult_header();
+        Assert.assertEquals(ResponseConsts.RET_UPDATE_DATA_FAIL, result.getResult_code());
     }
 
     @Test
     public void testRemoveIntentById() {
-        Intent intent = new Intent();
-        intent.setIntentName("cllBussinessIntent");
         String id = "intentId";
-        IntentGoalBean intentGoalBean = new IntentGoalBean(intent, IntentGoalType.CREATE);
         intentController.removeIntentById(id);
         verify(formatIntentInputManagementFunction, times(1)).receiveIntentAsOwner(any());
     }
 
     @Test
     public void testRemoveIntentByIdCommonException() {
-        Intent intent = new Intent();
-        intent.setIntentName("cllBussinessIntent");
-        IntentGoalBean intentGoalBean = new IntentGoalBean(intent, IntentGoalType.CREATE);
-        intentController.removeIntentById("intentId");
-        Assert.assertTrue(true);
+        when(intentService.getIntent("intentId"))
+                .thenThrow(new CommonException("Cannot find intent", ResponseConsts.RET_QUERY_DATA_EMPTY));
+
+        ResultHeader result = intentController.removeIntentById("intentId").getResult_header();
+        Assert.assertEquals(ResponseConsts.RET_QUERY_DATA_EMPTY, result.getResult_code());
     }
 
     @Test
     public void testGetIntentListByIntentGenerateType() {
-        intentController.getIntentListByIntentGenerateType(anyString());
-        verify(intentService, times(1)).getIntentListByUserInput(anyString());
+        intentController.getIntentListByIntentGenerateType("USERINPUT");
+        verify(intentService).getIntentListByUserInput("USERINPUT");
     }
 
     @Test
-    public void testGetIntentListByIntentGenerateTypeCommoExcption() {
-        when(intentService.getIntentListByUserInput(any())).thenThrow(new CommonException("MSG", ResponseConsts.RET_UPDATE_DATA_FAIL));
-        intentController.getIntentListByIntentGenerateType(anyString());
-        Assert.assertTrue(true);
+    public void testGetIntentListByIntentGenerateTypeCommonException() {
+        when(intentService.getIntentListByUserInput("USERINPUT"))
+                .thenThrow(new CommonException("Cannot query intents", ResponseConsts.RET_QUERY_DATA_EMPTY));
+
+        ResultHeader result = intentController.getIntentListByIntentGenerateType("USERINPUT").getResult_header();
+        Assert.assertEquals(ResponseConsts.RET_QUERY_DATA_EMPTY, result.getResult_code());
     }
 }

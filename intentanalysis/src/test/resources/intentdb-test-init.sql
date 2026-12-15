@@ -101,7 +101,7 @@ create table if not exists intent_event_record(
 create table if not exists intent_report(
     intent_report_id varchar(255) primary key,
     intent_reference varchar(255),
-    report_time varchar(255)
+    report_time timestamp with time zone
     );
 
 create table if not exists intent_report_fulfillment_info(

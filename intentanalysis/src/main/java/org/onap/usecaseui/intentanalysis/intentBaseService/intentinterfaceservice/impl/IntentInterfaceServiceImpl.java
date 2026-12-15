@@ -56,7 +56,7 @@ public class IntentInterfaceServiceImpl implements IntentInterfaceService {
         if (receive) {
             handler.receiveIntentAsHandler(originalIntent, intentGoalBean, handler);
         }
-        return true;
+        return receive;
     }
 
     @Override

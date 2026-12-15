@@ -19,10 +19,10 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
 import org.onap.usecaseui.intentanalysis.adapters.policy.PolicyService;
 import org.onap.usecaseui.intentanalysis.bean.enums.ExpectationType;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
@@ -30,8 +30,6 @@ import org.onap.usecaseui.intentanalysis.bean.enums.OperatorType;
 import org.onap.usecaseui.intentanalysis.bean.models.*;
 import org.onap.usecaseui.intentanalysis.service.ContextService;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,8 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
+@RunWith(MockitoJUnitRunner.class)
 public class CLLAssuranceActuationModuleTest {
     @InjectMocks
     CLLAssuranceActuationModule cllAssuranceActuationModule;
@@ -100,9 +97,10 @@ public class CLLAssuranceActuationModuleTest {
         intentList.add(intent);
 
         Mockito.when(intentService.getIntentByName(any())).thenReturn(intentList);
+        Mockito.when(policyService.updateIntentConfigPolicy("", null, "false")).thenReturn(true);
 
         cllAssuranceActuationModule.directOperation(intentGoalBean);
-        Assert.assertTrue(true);
+        verify(policyService).updateIntentConfigPolicy("", null, "false");
     }
     @Test
     public void testUpdateIntentOperationInfo(){
@@ -117,7 +115,6 @@ public class CLLAssuranceActuationModuleTest {
     public void testDeleteIntentToDb(){
         Intent intent = new Intent();
         intent.setIntentId("1234");
-        Mockito.when(intentService.getSubIntentList(any())).thenReturn(new ArrayList<>());
         cllAssuranceActuationModule.deleteIntentToDb(intent);
         verify(intentService, times(1)).deleteIntent(any());
 

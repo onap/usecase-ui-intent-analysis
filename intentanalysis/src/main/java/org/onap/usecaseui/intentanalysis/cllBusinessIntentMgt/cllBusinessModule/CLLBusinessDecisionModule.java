@@ -193,6 +193,10 @@ public class CLLBusinessDecisionModule extends DecisionModule {
         LinkedHashMap<IntentGoalBean, IntentManagementFunction> intentMap = new LinkedHashMap<>();
         List<Intent> subIntentList = intentContextService.getSubIntentInfoFromContext(intentGoalBean.getIntent());
         for (Intent intent : subIntentList) {
+            if (intent == null) {
+                // A previous attempt may have deleted this sub-intent while its completion record was pending.
+                continue;
+            }
             IntentManagementFunction intentHandlerInfo = intentContextService.getHandlerInfo(intent);
             IntentGoalBean subIntentGoalBean = new IntentGoalBean(intent, IntentGoalType.DELETE);
             intentMap.put(subIntentGoalBean, intentHandlerInfo);

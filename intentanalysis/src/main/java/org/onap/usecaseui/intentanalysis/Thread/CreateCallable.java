@@ -23,8 +23,10 @@ import org.onap.usecaseui.intentanalysis.eventAndPublish.event.IntentCreateEvent
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
 import org.onap.usecaseui.intentanalysis.intentBaseService.intentModule.ActuationModule;
 import org.springframework.context.ApplicationContext;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 
 @Slf4j
 public class CreateCallable implements Callable<String> {
@@ -43,24 +45,46 @@ public class CreateCallable implements Callable<String> {
     }
 
     @Override
-    public String call() throws Exception {
+    public String call() {
+        CompletableFuture<Void> completion = intentGoalBean.getDeletionCompletion();
+        try {
+            return operate(completion);
+        } catch (RuntimeException failure) {
+            if (completion != null) {
+                completion.completeExceptionally(failure);
+            }
+            throw failure;
+        }
+    }
+
+    private String operate(CompletableFuture<Void> completion) {
         ActuationModule actuationModule = handler.getActuationModule();
         IntentGoalType type = intentGoalBean.getIntentGoalType();
         if (type == IntentGoalType.CREATE) {
             actuationModule.saveIntentToDb(intentGoalBean.getIntent());
-        }else if (type==IntentGoalType.UPDATE){
+        } else if (type == IntentGoalType.UPDATE) {
             actuationModule.updateIntentToDb(intentGoalBean.getIntent());
-        }else if (type == IntentGoalType.DELETE) {
+        } else if (type == IntentGoalType.DELETE && completion == null) {
             actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
         }
         actuationModule.fulfillIntent(intentGoalBean, handler);
-        //update origin intent if need
         actuationModule.updateIntentOperationInfo(originalIntent, intentGoalBean);
 
-        String intentStatus = "success";
-        IntentCreateEvent intentCreateEvent = new IntentCreateEvent(this, originalIntent, intentGoalBean, handler, intentStatus);
-        applicationContext.publishEvent(intentCreateEvent);
-        log.info(intentGoalBean.getIntent().getIntentName() + " Intent operate finished");
-        return  intentGoalBean.getIntent().getIntentName() +" Intent operate finished";
+        if (completion != null) {
+            // The synchronous event listener writes the completion record in this transaction.
+            applicationContext.getBean(TransactionTemplate.class).executeWithoutResult(transaction -> {
+                actuationModule.deleteIntentToDb(intentGoalBean.getIntent());
+                publishSuccess();
+            });
+            completion.complete(null);
+        } else {
+            publishSuccess();
+        }
+        log.info("{} Intent operate finished", intentGoalBean.getIntent().getIntentName());
+        return intentGoalBean.getIntent().getIntentName() + " Intent operate finished";
+    }
+
+    private void publishSuccess() {
+        applicationContext.publishEvent(new IntentCreateEvent(this, originalIntent, intentGoalBean, handler, "success"));
     }
 }
