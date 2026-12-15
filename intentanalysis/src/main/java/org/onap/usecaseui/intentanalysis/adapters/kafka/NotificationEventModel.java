@@ -13,7 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.onap.usecaseui.intentanalysis.adapters.dmaap;
+
+package org.onap.usecaseui.intentanalysis.adapters.kafka;
 
 import lombok.Data;
 
