@@ -25,19 +25,12 @@ import okhttp3.MediaType;
 import okhttp3.ResponseBody;
 import org.junit.Assert;
 import org.junit.Test;
-import org.junit.runner.RunWith;
 import org.onap.usecaseui.intentanalysis.adapters.policy.apicall.PolicyAPICall;
 import org.onap.usecaseui.intentanalysis.adapters.policy.impl.PolicyServiceImpl;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
 import org.onap.usecaseui.intentanalysis.util.TestCall;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.junit4.SpringRunner;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
 public class PolicyServiceTest {
 
     private static final int CREATE_POLICY_TYPE_FAILED = 0x01;
@@ -54,8 +47,7 @@ public class PolicyServiceTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PolicyServiceTest.class);
 
-    @Autowired
-    private PolicyServiceImpl policyService;
+    private final PolicyServiceImpl policyService = new PolicyServiceImpl();
 
     private PolicyAPICall policyAPICall;
 

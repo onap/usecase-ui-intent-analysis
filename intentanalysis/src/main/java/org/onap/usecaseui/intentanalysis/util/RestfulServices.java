@@ -54,6 +54,10 @@ public class RestfulServices {
     }
 
     public static <T> T create(Class<T> clazz, final String userName, final String passWord) {
+        return create(clazz, userName, passWord, null);
+    }
+
+    public static <T> T create(Class<T> clazz, String userName, String passWord, String baseUrl) {
         //Set the interface response time
 
         OkHttpClient okHttpClient = new OkHttpClient.Builder()
@@ -61,8 +65,8 @@ public class RestfulServices {
                 .readTimeout(300, TimeUnit.SECONDS)
                 .build();
 
-        String msbUrl = getMSBIAGAddress();
-        Retrofit retrofit = new Retrofit.Builder().baseUrl("http://" + msbUrl + "/").client(okHttpClient)
+        String endpoint = baseUrl == null || baseUrl.isBlank() ? "http://" + getMSBIAGAddress() + "/" : baseUrl;
+        Retrofit retrofit = new Retrofit.Builder().baseUrl(endpoint).client(okHttpClient)
                 .addConverterFactory(JacksonConverterFactory.create()).build();
 
         return retrofit.create(clazz);

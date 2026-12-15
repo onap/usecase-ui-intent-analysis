@@ -31,6 +31,7 @@ import org.onap.usecaseui.intentanalysis.service.FulfillmentInfoService;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
 import org.onap.usecaseui.intentanalysis.util.HttpUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
@@ -47,6 +48,9 @@ public class CLLDeliveryActuationModule extends ActuationModule {
     public final static String NLP_HOST = "http://uui-nlp";
     public final static String NLP_ONLINE_URL_BASE = NLP_HOST + ":33011";
     public final static String PREDICT_URL = NLP_ONLINE_URL_BASE + "/api/online/predict";
+
+    @Value("${rest.nlp.predict-url:" + PREDICT_URL + "}")
+    private String predictUrl = PREDICT_URL;
 
     @Autowired
     private SOService soService;
@@ -147,7 +151,7 @@ public class CLLDeliveryActuationModule extends ActuationModule {
         String bodyStr = "{\"title\": \"predict\", \"text\": \"" + text
                 + "\", \"questions\":" + new JSONArray().toJSONString(Arrays.asList(questions)) + "}";
         HashMap<String, String> headers = new HashMap<>();
-        String result = HttpUtil.sendPostRequestByJson(PREDICT_URL, headers, bodyStr);
+        String result = HttpUtil.sendPostRequestByJson(predictUrl, headers, bodyStr);
         if("failed".equals(result)){
             return value;
         }

@@ -29,6 +29,7 @@ import org.onap.usecaseui.intentanalysis.util.RestfulServices;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import retrofit2.Response;
 import java.io.IOException;
@@ -46,6 +47,9 @@ public class SOServiceImpl implements SOService {
 
     private AAIAPICall aaiapiCall;
 
+    @Value("${rest.msb.base-url:}")
+    private String msbBaseUrl;
+
     @Autowired
     SOAuthConfig soAuthConfig;
 
@@ -55,7 +59,7 @@ public class SOServiceImpl implements SOService {
     public SOAPICall getSoApiCall() {
         if (null == soapiCall) {
             this.soapiCall = RestfulServices.create(SOAPICall.class, soAuthConfig.getUserName(),
-                    soAuthConfig.getPassword());
+                    soAuthConfig.getPassword(), msbBaseUrl);
         }
         return this.soapiCall;
     }
@@ -63,7 +67,7 @@ public class SOServiceImpl implements SOService {
     public AAIAPICall getAaiApiCall() {
         if (null == aaiapiCall) {
             this.aaiapiCall = RestfulServices.create(AAIAPICall.class, aaiAuthConfig.getUserName(),
-                    aaiAuthConfig.getPassword());
+                    aaiAuthConfig.getPassword(), msbBaseUrl);
         }
         return this.aaiapiCall;
     }

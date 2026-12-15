@@ -17,9 +17,11 @@ package org.onap.usecaseui.intentanalysis.adapters.dcae.dmaap;
 
 import org.onap.usecaseui.intentanalysis.adapters.dmaap.MRTopicMonitor;
 import org.onap.usecaseui.intentanalysis.adapters.policy.dmaap.PolicyNotificationCallback;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
+@ConditionalOnProperty(name = "dmaap.polling.enabled", havingValue = "true", matchIfMissing = true)
 public class DCAENotificationService {
 
     //config of policy dmaap event subscribe

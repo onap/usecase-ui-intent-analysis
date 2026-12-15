@@ -35,6 +35,7 @@ import org.onap.usecaseui.intentanalysis.util.RestfulServices;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import retrofit2.Response;
 
@@ -45,6 +46,9 @@ public class PolicyServiceImpl implements PolicyService {
 
     private PolicyAPICall policyAPICall;
 
+    @Value("${rest.msb.base-url:}")
+    private String msbBaseUrl;
+
     private static StringBuilder policyVersion = new StringBuilder("0.0.0") ;
 
     @Autowired
@@ -53,7 +57,7 @@ public class PolicyServiceImpl implements PolicyService {
     public PolicyAPICall getPolicyAPICall() {
         if (null == policyAPICall) {
             this.policyAPICall = RestfulServices.create(PolicyAPICall.class, policyAuthConfig.getUserName(),
-                    policyAuthConfig.getPassword());
+                    policyAuthConfig.getPassword(), msbBaseUrl);
         }
         return this.policyAPICall;
     }
