@@ -33,6 +33,8 @@ public interface IntentMapper {
 
     Intent selectIntent(@Param(value = "intentId") String intentId);
 
+    String lockIntent(@Param("intentId") String intentId);
+
     List<Intent> selectIntentList();
 
     int deleteIntent(@Param(value = "intentId") String intentId);

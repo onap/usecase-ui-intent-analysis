@@ -19,6 +19,7 @@ import lombok.Data;
 
 @Data
 public class IntentEventRecord {
+    public static final String CONFIRMED_DELETION = "confirmed";
     private String id;
     private String intentId;
     private String intentName;

@@ -99,13 +99,13 @@ public class IntentControllerTest {
     public void testRemoveIntentById() {
         String id = "intentId";
         intentController.removeIntentById(id);
-        verify(formatIntentInputManagementFunction, times(1)).receiveIntentAsOwner(any());
+        verify(formatIntentInputManagementFunction).deleteIntentById(id);
     }
 
     @Test
     public void testRemoveIntentByIdCommonException() {
-        when(intentService.getIntent("intentId"))
-                .thenThrow(new CommonException("Cannot find intent", ResponseConsts.RET_QUERY_DATA_EMPTY));
+        doThrow(new CommonException("Cannot find intent", ResponseConsts.RET_QUERY_DATA_EMPTY))
+                .when(formatIntentInputManagementFunction).deleteIntentById("intentId");
 
         ResultHeader result = intentController.removeIntentById("intentId").getResult_header();
         Assert.assertEquals(ResponseConsts.RET_QUERY_DATA_EMPTY, result.getResult_code());

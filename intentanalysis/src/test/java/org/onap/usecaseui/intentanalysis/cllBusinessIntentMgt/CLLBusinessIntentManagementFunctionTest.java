@@ -142,7 +142,7 @@ public class CLLBusinessIntentManagementFunctionTest {
     }
 
     @Test
-    public void testDeleteTimesOutWithoutTheExpectedSubIntentEvent() {
+    public void testDeleteDoesNotAcceptALegacySuccessRecordForAMissingChild() {
         intentGoalBean.setIntentGoalType(IntentGoalType.DELETE);
         Condition childId = new Condition();
         childId.setConditionValue("expected-child");
@@ -150,12 +150,12 @@ public class CLLBusinessIntentManagementFunctionTest {
         children.setContextName("subIntent info");
         children.setContextConditions(List.of(childId));
         intent.setIntentContexts(List.of(children));
-        IntentEventRecord unrelated = new IntentEventRecord();
-        unrelated.setIntentId("other-child");
-        unrelated.setIntentStatus("success");
+        IntentEventRecord legacyRecord = new IntentEventRecord();
+        legacyRecord.setIntentId("expected-child");
+        legacyRecord.setIntentStatus("success");
         when(decisionModule.investigationDeleteProcess(any())).thenReturn(new LinkedHashMap<>());
         when(intentEventRecordService.getRecordByPid(intent.getIntentId(), IntentGoalType.DELETE.name()))
-                .thenReturn(List.of(unrelated));
+                .thenReturn(List.of(legacyRecord));
         cllBusinessIntentManagementFunction.setActuationModule(actuationModule);
         cllBusinessIntentManagementFunction.setDecisionModule(decisionModule);
         cllBusinessIntentManagementFunction.setDeleteTimeoutMillis(1000);
@@ -164,7 +164,7 @@ public class CLLBusinessIntentManagementFunctionTest {
                 cllBusinessIntentManagementFunction.receiveIntentAsHandler(
                         intent, intentGoalBean, cllBusinessIntentManagementFunction));
 
-        Assert.assertTrue(timeout.getMessage().contains("Timed out"));
+        Assert.assertTrue(timeout.getMessage().contains("expected-child"));
         verify(actuationModule, never()).deleteIntentToDb(any());
     }
 

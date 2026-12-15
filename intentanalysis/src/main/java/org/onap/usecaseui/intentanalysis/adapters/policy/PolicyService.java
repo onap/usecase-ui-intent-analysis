@@ -39,4 +39,6 @@ public interface PolicyService {
      */
     boolean updateIntentConfigPolicy(String cllId, String originalBW, String closedLoopStatus);
 
+    boolean disableIntentConfigPolicy(String cllId, String originalBW, long deadlineNanos);
+
 }

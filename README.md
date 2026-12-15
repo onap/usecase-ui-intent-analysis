@@ -20,7 +20,7 @@ limitations under the License.
 
 # Intent Analysis Server
 
-This source repository contains the ONAP UUI intent ayalysis server code.
+This source repository contains the ONAP UUI Intent Analysis server.
 
 ## CCVPN notifications over Kafka
 
@@ -99,3 +99,15 @@ and value, source topic, partition and offset, and exception class names.
 When Kafka consumption is enabled, the `ccvpnKafka` Actuator health component
 reports a stopped listener or an authentication or authorization retry.
 The listener retries automatically when broker access is temporarily denied.
+
+## CCVPN intent deletion
+
+Deploy the UUI Server `/intent/deleteIntentInstance/confirmed` endpoint
+and the Slice Analysis `/api/v1/ccvpn/assurance/{cllId}` endpoint first.
+An explicit DELETE retains the intent when SO cannot confirm teardown
+or Slice Analysis cannot confirm that assurance is disabled.
+
+Set `rest.slice-analysis.base-url` to the Slice Analysis service URL
+with a trailing slash. The default is `http://dcae-slice-analysis-ms:8080/`.
+Set `intent.delete.timeout-ms` to configure the explicit DELETE deadline.
+The default is 300000 milliseconds.

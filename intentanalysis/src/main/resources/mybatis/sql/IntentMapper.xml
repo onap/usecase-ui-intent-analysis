@@ -9,6 +9,10 @@
         where intent_id = #{intentId}
     </select>
 
+    <select id="lockIntent" resultType="string" useCache="false" flushCache="true">
+        select intent_id from intent where intent_id = #{intentId} for update
+    </select>
+
     <select id="selectIntentList" resultType="org.onap.usecaseui.intentanalysis.bean.models.Intent">
         select intent_id intentId, intent_name intentName, intent_generateType intentGenerateType from intent
     </select>

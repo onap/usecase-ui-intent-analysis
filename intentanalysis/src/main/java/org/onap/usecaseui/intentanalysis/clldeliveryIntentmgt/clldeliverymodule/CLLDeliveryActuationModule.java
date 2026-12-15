@@ -107,9 +107,19 @@ public class CLLDeliveryActuationModule extends ActuationModule {
                 expectationObjectService.updateExpectationObject(expectationObject, expectation.getExpectationId());
             });
         } else if (IntentGoalType.DELETE == intentGoalBean.getIntentGoalType()) {
-            List<String> objectInstances = deliveryExpectation.getExpectationObject().getObjectInstance();
+            ExpectationObject object = deliveryExpectation.getExpectationObject();
+            List<String> objectInstances = object == null ? null : object.getObjectInstance();
+            if (intentGoalBean.isRequireSuccessfulDeletion()
+                    && (objectInstances == null || objectInstances.isEmpty()
+                            || objectInstances.stream().anyMatch(id -> id == null || !id.startsWith("cll-")
+                                    || id.length() <= 4))) {
+                throw new CommonException("Missing delivery resource ID for " + intent.getIntentId(),
+                        ResponseConsts.RESPONSE_ERROR);
+            }
             for (String instanceId : objectInstances) {
-                if (soService.deleteIntentInstance(instanceId) != 1 && intentGoalBean.isRequireSuccessfulDeletion()) {
+                if (!intentGoalBean.isRequireSuccessfulDeletion()) {
+                    soService.deleteIntentInstance(instanceId);
+                } else if (soService.deleteIntentInstance(instanceId, intentGoalBean.getDeletionDeadlineNanos()) != 1) {
                     throw new CommonException("SO could not delete " + instanceId, ResponseConsts.RESPONSE_ERROR);
                 }
             }
