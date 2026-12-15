@@ -40,6 +40,9 @@ spring:
 ###mybtis####
 mybatis:
   mapper-locations: classpath:mybatis/sql/*.xml
+intent-analysis:
+  kafka:
+    enabled: false
 security:
   oauth2:
     resource:
