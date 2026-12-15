@@ -13,19 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.onap.usecaseui.intentanalysis.adapters.dmaap;
+
+package org.onap.usecaseui.intentanalysis.adapters.kafka;
 
 import lombok.Data;
 
 @Data
 public class NotificationEventEntity {
-    //The entity id , currently in CLL User Case, it is CLL id
+    // The entity ID is the CLL service instance ID.
     private String id;
 
-    //Assurance or modifyBW
+    // Assurance or modifyBW
     private String operation;
 
-    // it can be Failed/Success
+    // Failed or Success
     private String result;
 
     private String reason;

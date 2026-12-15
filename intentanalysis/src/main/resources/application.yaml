@@ -7,6 +7,20 @@ spring:
     name: uui-intent-analysis
   main:
     allow-circular-references: true
+  kafka:
+    consumer:
+      group-id: uui-intent-analysis
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        "[allow.auto.create.topics]": false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    listener:
+      ack-mode: record
   datasource:
     url: jdbc:postgresql://${POSTGRES_IP:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB_NAME}
     username: ${POSTGRES_USERNAME}
@@ -17,6 +31,12 @@ spring:
       schema-locations: classpath*:intent-analysis-init.sql
       data-locations: classpath*:intent-analysis-data.sql
       mode: always
+intent-analysis:
+  kafka:
+    enabled: ${KAFKA_NOTIFICATIONS_ENABLED:false}
+    dcae-topic: ${KAFKA_DCAE_TOPIC:unauthenticated.CCVPN_CL_DCAE_EVENT}
+    policy-topic: ${KAFKA_POLICY_TOPIC:unauthenticated.CCVPN_CL_POLICY_EVENT}
+    dead-letter-topic: ${KAFKA_DEAD_LETTER_TOPIC:uui-intent-analysis-ccvpn-dlt}
 mybatis:
   configuration:
     database-id: PostgreSQL
