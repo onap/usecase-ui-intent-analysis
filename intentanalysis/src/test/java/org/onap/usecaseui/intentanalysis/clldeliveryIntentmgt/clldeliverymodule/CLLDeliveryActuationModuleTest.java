@@ -18,107 +18,44 @@ package org.onap.usecaseui.intentanalysis.clldeliveryIntentmgt.clldeliverymodule
 
 import org.junit.Assert;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.mockito.Mock;
-import org.mockito.Mockito;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
-import org.onap.usecaseui.intentanalysis.adapters.so.SOService;
 import org.onap.usecaseui.intentanalysis.bean.enums.ExpectationType;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
-import org.onap.usecaseui.intentanalysis.bean.models.*;
-import org.onap.usecaseui.intentanalysis.service.ContextService;
-import org.onap.usecaseui.intentanalysis.service.ExpectationObjectService;
-import org.onap.usecaseui.intentanalysis.service.ExpectationService;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.junit4.SpringRunner;
+import org.onap.usecaseui.intentanalysis.bean.models.Expectation;
+import org.onap.usecaseui.intentanalysis.bean.models.ExpectationObject;
+import org.onap.usecaseui.intentanalysis.bean.models.Intent;
+import org.onap.usecaseui.intentanalysis.bean.models.IntentGoalBean;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
-import static org.mockito.ArgumentMatchers.any;
-
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
 public class CLLDeliveryActuationModuleTest {
-    @Autowired
-    CLLDeliveryActuationModule cllDeliveryActuationModulel;
 
-    @Autowired
-    private ExpectationService expectationService;
-    @Mock
-    private ExpectationObjectService expectationObjectService;
-    @Mock
-    private ContextService contextService;
-    @Mock
-    private SOService soService;
-    Intent originalIntent = new Intent();
-    IntentGoalBean intentGoalBean = new IntentGoalBean();
+    private final CLLDeliveryActuationModule actuationModule = new CLLDeliveryActuationModule();
 
     @Test
     public void testUpdateIntentOperationInfo() {
-        List<Expectation> expectationList = new ArrayList<>();
-        Expectation exp = new Expectation();
-        ExpectationObject expectationObject = new ExpectationObject();
-        expectationObject.setObjectInstance(Collections.singletonList("objectInstance"));
-        exp.setExpectationObject(expectationObject);
-        expectationList.add(exp);
-        originalIntent.setIntentExpectations(expectationList);
+        ExpectationObject originalObject = new ExpectationObject();
+        originalObject.setObjectInstance(List.of("original-instance"));
+        Expectation originalExpectation = new Expectation();
+        originalExpectation.setExpectationObject(originalObject);
+        Intent originalIntent = new Intent();
+        originalIntent.setIntentExpectations(List.of(originalExpectation));
 
-        List<Expectation> gbExpectationList = new ArrayList<>();
+        ExpectationObject deliveryObject = new ExpectationObject();
+        deliveryObject.setObjectInstance(List.of("delivery-instance"));
         Expectation deliveryExpectation = new Expectation();
-
-        ExpectationObject deliveryExpectationObject = new ExpectationObject();
-        deliveryExpectationObject.setObjectInstance(Collections.singletonList("deliveryObjectInstance"));
-
-        deliveryExpectation.setExpectationObject(deliveryExpectationObject);
+        deliveryExpectation.setExpectationObject(deliveryObject);
         deliveryExpectation.setExpectationType(ExpectationType.DELIVERY);
-        gbExpectationList.add(deliveryExpectation);
-        intentGoalBean.setIntentGoalType(IntentGoalType.CREATE);
-        Intent intent =new Intent();
-        intent.setIntentName("delivery intent");
-        intent.setIntentExpectations(gbExpectationList);
-        intentGoalBean.setIntent(intent);
+        Intent deliveryIntent = new Intent();
+        deliveryIntent.setIntentName("CLL Delivery Intent");
+        deliveryIntent.setIntentExpectations(List.of(deliveryExpectation));
 
-        //Mockito.doNothing().when(类对象).methodName();
-        Mockito.doNothing().when(expectationObjectService).updateExpectationObject(any(), any());
-        Mockito.doNothing().when(contextService).updateContextList(any(), any());
-        cllDeliveryActuationModulel.updateIntentOperationInfo(originalIntent,intentGoalBean);
+        actuationModule.updateIntentOperationInfo(originalIntent, new IntentGoalBean(deliveryIntent, IntentGoalType.CREATE));
+
+        Assert.assertEquals(List.of("delivery-instance"), originalObject.getObjectInstance());
     }
 
     @Test
-    public void testGetInstanceId(){
-        cllDeliveryActuationModulel.getInstanceId();
-        Assert.assertTrue(true);
+    public void testGetInstanceId() {
+        Assert.assertTrue(actuationModule.getInstanceId().matches("[1-9][0-9]{15}"));
     }
-    @Test
-    public void testDirectOperation (){
-        intentGoalBean.setIntentGoalType(IntentGoalType.CREATE);
-        Intent intent = new Intent();
-        List<Expectation> expectationList = new ArrayList<>();
-        Expectation expectation = new Expectation();
-        expectation.setExpectationId("expectationId1");
-        expectation.setExpectationObject(new ExpectationObject());
-        List<ExpectationTarget> targetList = new ArrayList<>();
-        ExpectationTarget target = new ExpectationTarget();
-
-        List<Condition> conditionList = new ArrayList<>();
-        Condition con = new Condition();
-        con.setConditionName("source");
-        conditionList.add(con);
-        target.setTargetConditions(conditionList);
-        targetList.add(target);
-        expectation.setExpectationTargets(targetList);
-        expectationList.add(expectation);
-        intent.setIntentExpectations(expectationList);
-        intentGoalBean.setIntent(intent);
-
-        //Mockito.doNothing().when(soService).createIntentInstance(any());
-        Mockito.when(expectationObjectService.getExpectationObject(any())).thenReturn(new ExpectationObject());
-        Mockito.doNothing().when(expectationObjectService).updateExpectationObject(any(),any());
-        cllDeliveryActuationModulel.fulfillIntent(intentGoalBean,null);
-        Assert.assertTrue(true);
-    }
-
 }

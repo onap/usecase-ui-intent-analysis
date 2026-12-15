@@ -52,7 +52,11 @@ public class TestCall<T> implements Call<T> {
     }
 
     public static <T> TestCall<T> failedCall(String errorMsg) {
-        return new TestCall<>(400, null, errorMsg);
+        return failedCall(400, errorMsg);
+    }
+
+    public static <T> TestCall<T> failedCall(int code, String errorMsg) {
+        return new TestCall<>(code, null, errorMsg);
     }
 
     public static <T> TestCall<T> exceptionCall() {

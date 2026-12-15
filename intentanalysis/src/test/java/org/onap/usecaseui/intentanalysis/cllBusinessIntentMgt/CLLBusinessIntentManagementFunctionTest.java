@@ -19,10 +19,10 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.onap.usecaseui.intentanalysis.IntentAnalysisApplicationTests;
 import org.onap.usecaseui.intentanalysis.bean.enums.ExpectationType;
 import org.onap.usecaseui.intentanalysis.bean.enums.IntentGoalType;
 import org.onap.usecaseui.intentanalysis.bean.enums.ObjectType;
@@ -31,6 +31,7 @@ import org.onap.usecaseui.intentanalysis.cllBusinessIntentMgt.cllBusinessModule.
 import org.onap.usecaseui.intentanalysis.cllBusinessIntentMgt.cllBusinessModule.CLLBusinessDecisionModule;
 import org.onap.usecaseui.intentanalysis.cllBusinessIntentMgt.cllBusinessModule.CLLBusinessKnowledgeModule;
 import org.onap.usecaseui.intentanalysis.clldeliveryIntentmgt.CLLDeliveryIntentManagementFunction;
+import org.onap.usecaseui.intentanalysis.exception.CommonException;
 import org.onap.usecaseui.intentanalysis.formatintentinputMgt.formatintentinputModule.FormatIntentInputActuationModule;
 import org.onap.usecaseui.intentanalysis.formatintentinputMgt.formatintentinputModule.FormatIntentInputDecisionModule;
 import org.onap.usecaseui.intentanalysis.intentBaseService.IntentManagementFunction;
@@ -43,9 +44,7 @@ import org.onap.usecaseui.intentanalysis.intentBaseService.intentinterfaceservic
 import org.onap.usecaseui.intentanalysis.service.ContextService;
 import org.onap.usecaseui.intentanalysis.service.IntentService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
-import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -53,9 +52,11 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-@SpringBootTest(classes = IntentAnalysisApplicationTests.class)
-@RunWith(SpringRunner.class)
+@RunWith(MockitoJUnitRunner.class)
 public class CLLBusinessIntentManagementFunctionTest {
     @InjectMocks
     CLLBusinessIntentManagementFunction cllBusinessIntentManagementFunction;
@@ -138,6 +139,30 @@ public class CLLBusinessIntentManagementFunctionTest {
         map.put(intentGoalBean, cllDeliveryIntentManagementFunction);
         cllBusinessIntentManagementFunction.implementIntent(intent, map);
         Assert.assertTrue(true);
+    }
+
+    @Test
+    public void testDeleteTimesOutWithoutTheExpectedSubIntentEvent() {
+        intentGoalBean.setIntentGoalType(IntentGoalType.DELETE);
+        Condition childId = new Condition();
+        childId.setConditionValue("expected-child");
+        Context children = new Context();
+        children.setContextName("subIntent info");
+        children.setContextConditions(List.of(childId));
+        intent.setIntentContexts(List.of(children));
+        IntentEventRecord unrelated = new IntentEventRecord();
+        unrelated.setIntentId("other-child");
+        when(intentEventRecordService.getRecordByPid(intent.getIntentId(), IntentGoalType.DELETE.name()))
+                .thenReturn(List.of(unrelated));
+        when(cllDeliveryIntentManagementFunction.getActuationModule()).thenReturn(actuationModule);
+        cllBusinessIntentManagementFunction.setDeleteTimeoutMillis(0);
+
+        CommonException timeout = Assert.assertThrows(CommonException.class, () ->
+                cllBusinessIntentManagementFunction.receiveIntentAsHandler(
+                        intent, intentGoalBean, cllDeliveryIntentManagementFunction));
+
+        Assert.assertTrue(timeout.getMessage().contains("Timed out"));
+        verify(actuationModule, never()).deleteIntentToDb(any());
     }
 
 }

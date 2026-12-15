@@ -1,9 +1,0 @@
-{
-	"policies":[
-	 {
-	   "policy-id":"operational.modifycll",
-	   "policy-version":1
-	 }
-	]
-}
-
