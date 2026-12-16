@@ -1,18 +1,9 @@
-FROM nexus3.onap.org:10001/onap/integration-java17:12.0.0
+FROM nexus3.onap.org:10001/eclipse-temurin:17.0.21.1_2-jre-noble
 
-USER root
+WORKDIR /app
+ADD usecase-ui-intent-analysis-*-linux64.tar.gz ./
+RUN install -d -o 65534 -g 65534 logs
 
-RUN mkdir /home/uui
-
-ADD usecase-ui-intent-analysis-*-linux64.tar.gz /home/uui/
-
-WORKDIR /home/uui
-
+USER 65534:65534
 EXPOSE 8083
-
-RUN addgroup -S uui && adduser -S uui -G uui && chown -R uui:uui /home/uui
-
-USER uui
-WORKDIR /home/uui
-ENTRYPOINT ["sh", "-c"]
-CMD ["exec java -jar usecase-ui-intent-analysis.jar"]
+CMD ["java", "-jar", "/app/usecase-ui-intent-analysis.jar"]
