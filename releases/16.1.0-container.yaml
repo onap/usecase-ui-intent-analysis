@@ -1,0 +1,10 @@
+distribution_type: 'container'
+container_release_tag: '16.1.0'
+project: 'usecase-ui-intent-analysis'
+container_pull_registry: nexus3.onap.org:10003
+container_push_registry: nexus3.onap.org:10002
+log_dir: 'usecase-ui-intent-analysis-maven-docker-stage-master/301'
+ref: '046eb08ba7a00d24faa9d4d1aa89218c1023e5f7'
+containers:
+    - name: 'usecase-ui-intent-analysis'
+      version: '16.0.1-STAGING-20261217T195548Z'
